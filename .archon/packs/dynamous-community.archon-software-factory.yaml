@@ -26,9 +26,9 @@ settings:
   attend_policy: ""
   # Which ready changes may land without asking you. Empty: the land gate asks every time, and
   # answering `land` makes the factory merge.
-  land_policy: ""
+  land_policy: .archon/factory/policy/land.md
   # `shadow`: the land gate always asks you. `policy`: it lands what land_policy allows.
-  land_gate: shadow
+  land_gate: policy
   # A label (it must already exist) put on an issue while it is in work. Empty adds none.
   in_work_label: ""
 
