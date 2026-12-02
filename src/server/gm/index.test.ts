@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Random } from "../engine/dice";
 import { startingRecord, type RefusedChange, type WorldRecord } from "../engine/record";
-import { playTurn, type GmInput, type GmProvider } from ".";
+import { keepItems, playTurn, type GmInput, type GmProvider } from ".";
 import { UNUSABLE_REPLY } from "./reply";
 
 const input: GmInput = { action: "I climb the crumbling wall", record: startingRecord("Ayla"), story: [] };
@@ -28,7 +28,7 @@ const noRandom: Random = () => {
 
 test("a roll request: the engine rolls a d20, gives it to the game master, and returns it", async () => {
   const gm = scripted({ roll: "climbing" }, { narration: "Up you go.", changes: [] });
-  expect(await playTurn(gm, input, fixed(0.65))).toEqual({ narration: "Up you go.", roll: 14, applied: [], refused: [], record: input.record });
+  expect(await playTurn(gm, input, fixed(0.65))).toEqual({ narration: "Up you go.", roll: 14, applied: [], refused: [], shortfalls: [], record: input.record });
   expect(gm.asked).toEqual([input, { ...input, roll: { value: 14, for: "climbing" } }]);
 });
 
@@ -46,7 +46,7 @@ test("asking for a second roll in the same move is a bad reply", async () => {
 
 test("a plain narration asks once, rolls nothing and returns no roll", async () => {
   const gm = scripted({ narration: "Nothing stirs.", changes: [] });
-  expect(await playTurn(gm, input, noRandom)).toEqual({ narration: "Nothing stirs.", roll: null, applied: [], refused: [], record: input.record });
+  expect(await playTurn(gm, input, noRandom)).toEqual({ narration: "Nothing stirs.", roll: null, applied: [], refused: [], shortfalls: [], record: input.record });
   expect(gm.asked).toHaveLength(1);
 });
 
@@ -65,6 +65,7 @@ test("a refused change: the game master is asked once more, told what was refuse
     roll: null,
     applied: [{ kind: "hp", delta: -1 }],
     refused: [missingPotion],
+    shortfalls: [],
     record: { character: { ...noPotion.character, hp: 6 } },
   });
   expect(gm.asked).toEqual([drink, { ...drink, refused: [missingPotion] }]);
@@ -101,4 +102,21 @@ test("a malformed reply fails the move, whether first, after a roll, or on the r
 test("asking for a roll on the re-ask after a refusal is a bad reply", async () => {
   const gm = scripted({ narration: "You drink.", changes: [{ kind: "lose_item", item: "healing potion" }] }, { roll: "luck" });
   await expect(playTurn(gm, drink, noRandom)).rejects.toThrow(unusable("after its changes were refused"));
+});
+
+test("keeping the items a move would waste: the engine applies the rest again, and the potion stays", async () => {
+  const atFull: GmInput = { action: "I drink the potion and grab the lantern", record: startingRecord("Ayla"), story: [] };
+  const potion = { kind: "use_item", item: "healing potion", hp: 3, consumed: true } as const;
+  const lantern = { kind: "gain_item", item: "lantern" } as const;
+  const turn = await playTurn(scripted({ narration: "You drink and grab.", changes: [potion, lantern] }), atFull, noRandom);
+  expect(turn.shortfalls).toEqual([{ change: potion, effect: 0 }]);
+  expect(keepItems(atFull.record, turn)).toEqual({
+    narration: "You drink and grab.",
+    roll: null,
+    applied: [lantern],
+    refused: [],
+    shortfalls: [],
+    kept: [potion],
+    record: { character: { name: "Ayla", hp: 10, items: ["healing potion", "rope", "dagger", "lantern"], dead: false } },
+  });
 });

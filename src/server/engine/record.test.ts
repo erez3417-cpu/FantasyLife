@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
-import { applyChanges, recordFrom, startingRecord, type ProposedChange, type WorldRecord } from "./record";
+import { applyChanges, hitPointChange, recordFrom, startingRecord, type ProposedChange, type WorldRecord } from "./record";
 
-const potion: ProposedChange[] = [{ kind: "use_item", item: "healing potion", hp: 3, consumed: true }];
+const drink = { kind: "use_item", item: "healing potion", hp: 3, consumed: true } as const;
+const potion: ProposedChange[] = [drink];
 
 test("drinking the potion at full health leaves 10 and still uses it up", () => {
   const out = applyChanges(startingRecord("Ayla"), potion);
@@ -97,4 +98,27 @@ test("death is final: a heal in the same move as the killing blow is refused", (
   expect(out.record.character).toEqual({ name: "Ayla", hp: 0, items: ["healing potion", "rope", "dagger"], dead: true });
   expect(out.refused.map((r) => r.change)).toEqual(potion);
   expect(applyChanges(out.record, [{ kind: "hp", delta: 5 }]).record).toEqual(out.record);
+});
+
+test("a potion used up at 10 / 10 is a shortfall that added nothing; at 8 / 10 it added only 2", () => {
+  const atFull = applyChanges(withHp(10), potion);
+  expect(atFull.shortfalls).toEqual([{ change: drink, effect: 0 }]);
+  expect(atFull.applied[0]).toBe(atFull.shortfalls[0]!.change); // the same object, so it can be taken out again
+  expect(applyChanges(withHp(8), potion).shortfalls).toEqual([{ change: drink, effect: 2 }]);
+});
+
+test("no shortfall when the item gives its full effect, isn't used up, or no item is involved", () => {
+  expect(applyChanges(withHp(5), potion).shortfalls).toEqual([]);
+  expect(applyChanges(withHp(10), [{ kind: "use_item", item: "healing potion", hp: 3 }]).shortfalls).toEqual([]);
+  expect(applyChanges(withHp(10), [{ kind: "hp", delta: 3 }]).shortfalls).toEqual([]);
+  expect(applyChanges(withHp(10), [{ kind: "use_item", item: "rope", consumed: true }]).shortfalls).toEqual([]);
+});
+
+test("a move's hit point change is read from the records before and after it, not from the proposal", () => {
+  const capped = applyChanges(withHp(8), potion);
+  expect(hitPointChange(withHp(8), capped.record, capped.applied)).toEqual({ change: 2, now: 10 });
+  const blow = applyChanges(withHp(2), [{ kind: "hp", delta: -3 }]);
+  expect(hitPointChange(withHp(2), blow.record, blow.applied)).toEqual({ change: -2, now: 0 });
+  const rope = applyChanges(withHp(8), [{ kind: "lose_item", item: "rope" }]);
+  expect(hitPointChange(withHp(8), rope.record, rope.applied)).toBeNull();
 });

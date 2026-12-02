@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
-import { createApp } from "./app";
+import { createApp, type GameState } from "./app";
 import { betStats, countEvents, createGame, flagMove, loadGame, openDb, saveMove, startSession, type GameView } from "./db";
 import type { Random } from "./engine/dice";
 import type { Character, ProposedChange } from "./engine/record";
@@ -101,7 +101,7 @@ test("a long pause between moves without a press stays in the same session", () 
 const post = (app: ReturnType<typeof createApp>, path: string, body: unknown) =>
   app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 
-async function startGame(app = createApp(db, fakeProvider)): Promise<GameView> {
+async function startGame(app = createApp(db, fakeProvider)): Promise<GameState> {
   const res = await post(app, "/api/games", { name: "Ayla" });
   expect(res.status).toBe(201);
   return res.json();
@@ -114,12 +114,44 @@ test("starting a game gives a named character 10 hit points and three items", as
   expect((await post(createApp(db, fakeProvider), "/api/games", { name: "  " })).status).toBe(400);
 });
 
-test("drinking the potion: the narration is saved and the engine applies +3 hit points and removes the potion", async () => {
+const potion = { kind: "use_item", item: "healing potion", hp: 3, consumed: true } as const;
+const answer = (app: ReturnType<typeof createApp>, id: number, a: unknown) => post(app, `/api/games/${id}/moves/answer`, { answer: a });
+
+test("at 10 / 10, a move that would use up the potion for nothing asks first, and saves nothing until answered", async () => {
+  const app = createApp(db, fakeProvider);
+  const before = await startGame(app);
+  expect(before.question).toBeNull();
+  const res = await post(app, `/api/games/${before.id}/moves`, { action: "I drink the potion" });
+  expect(res.status).toBe(200);
+  const asked: GameState = await res.json();
+  expect(asked.question).toEqual({ action: "I drink the potion", shortfalls: [{ change: potion, effect: 0 }] });
+  expect(asked.moves).toEqual([]);
+  expect(asked.record).toEqual(before.record);
+  expect(loadGame(db, before.id)!.moves).toEqual([]);
+  expect(await latest(app)).toEqual(asked); // a reload still shows the question
+});
+
+test('"Keep it" saves the move once without the potion change: the potion stays and the move says it was kept', async () => {
   const app = createApp(db, fakeProvider);
   const { id } = await startGame(app);
-  const res = await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  const res = await answer(app, id, "keep");
   expect(res.status).toBe(200);
-  const game: GameView = await res.json();
+  const game: GameState = await res.json();
+  expect(game.question).toBeNull();
+  expect(game.record.character).toEqual({ name: "Ayla", hp: 10, items: ["healing potion", "rope", "dagger"], dead: false });
+  expect(game.moves).toEqual([
+    { seq: 1, action: "I drink the potion", roll: null, narration: expect.stringContaining("potion"), applied: [], refused: [], session: 1, flag: null, kept: [potion], hp: null },
+  ]);
+  expect(await latest(app)).toEqual(game);
+});
+
+test('"Drink it anyway" saves the move once as proposed: the potion is used up and hit points stay at 10', async () => {
+  const app = createApp(db, fakeProvider);
+  const { id } = await startGame(app);
+  await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  const game: GameState = await (await answer(app, id, "use")).json();
+  expect(game.question).toBeNull();
   expect(game.record.character).toEqual({ name: "Ayla", hp: 10, items: ["rope", "dagger"], dead: false });
   expect(game.moves).toEqual([
     {
@@ -127,18 +159,77 @@ test("drinking the potion: the narration is saved and the engine applies +3 hit 
       action: "I drink the potion",
       roll: null,
       narration: expect.stringContaining("potion"),
-      applied: [{ kind: "use_item", item: "healing potion", hp: 3, consumed: true }],
+      applied: [potion],
       refused: [],
       session: 1,
       flag: null,
+      kept: [],
+      hp: { change: 0, now: 10 },
     },
   ]);
+});
+
+test("at 8 / 10 the question says the potion would heal only 2; drunk anyway, the move shows +2 (now 10)", async () => {
+  const app = createApp(db, fakeProvider, fixed(0.1)); // a roll of 3: the climb fails for -2
+  const { id } = await startGame(app);
+  const fell: GameState = await (await post(app, `/api/games/${id}/moves`, { action: "I climb the wall" })).json();
+  expect(fell.moves[0]!.hp).toEqual({ change: -2, now: 8 });
+  const asked: GameState = await (await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" })).json();
+  expect(asked.question!.shortfalls).toEqual([{ change: potion, effect: 2 }]);
+  const drunk: GameState = await (await answer(app, id, "use")).json();
+  expect(drunk.moves[1]!.hp).toEqual({ change: 2, now: 10 });
+});
+
+test("a killing blow at 2 hit points shows the real change: -2, now 0", async () => {
+  const app = createApp(db, fakeProvider, fixed(0.1, 0.1, 0.1, 0.1)); // four failed climbs, -2 each
+  const { id } = await startGame(app);
+  for (let i = 0; i < 4; i++) await post(app, `/api/games/${id}/moves`, { action: "I climb the wall" });
+  const game: GameState = await (await post(app, `/api/games/${id}/moves`, { action: "I fight the goblin" })).json();
+  expect(game.moves.map((m) => m.hp)).toEqual([8, 6, 4, 2, 0].map((now) => ({ change: -2, now })));
+  expect(game.record.character).toMatchObject({ hp: 0, dead: true });
+});
+
+test("an answer with no question open is 409 and saves nothing; a bad answer is 400; an unknown game is 404", async () => {
+  const app = createApp(db, fakeProvider);
+  const { id } = await startGame(app);
+  expect((await answer(app, 999, "use")).status).toBe(404);
+  await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  expect((await answer(app, id, "maybe")).status).toBe(400);
+  expect((await answer(app, id, "keep")).status).toBe(200);
+  const again = await answer(app, id, "keep"); // already answered: a second click saves nothing more
+  expect(again.status).toBe(409);
+  expect((await again.json()).error).toBe("That question is no longer open. Send your action again.");
+  expect(loadGame(db, id)!.moves).toHaveLength(1);
+});
+
+test("an open question stays open through a flag or a New session, and is answered into the new session", async () => {
+  const app = createApp(db, fakeProvider);
+  const { id } = await startGame(app);
+  await post(app, `/api/games/${id}/moves`, { action: "I look around" });
+  await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  const flagged: GameState = await (await post(app, `/api/games/${id}/moves/1/flag`, {})).json();
+  expect(flagged.question!.action).toBe("I drink the potion");
+  const renewed: GameState = await (await post(app, `/api/games/${id}/sessions`, {})).json();
+  expect(renewed.question!.action).toBe("I drink the potion");
+  const game: GameState = await (await answer(app, id, "keep")).json();
+  expect(game.moves.map((m) => m.session)).toEqual([1, 2]);
+});
+
+test("a new action replaces an open question", async () => {
+  const app = createApp(db, fakeProvider);
+  const { id } = await startGame(app);
+  await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  const game: GameState = await (await post(app, `/api/games/${id}/moves`, { action: "I look around" })).json();
+  expect(game.question).toBeNull();
+  expect(game.moves.map((m) => m.action)).toEqual(["I look around"]);
+  expect((await answer(app, id, "use")).status).toBe(409);
 });
 
 test("drinking the potion again once it is gone is refused and heals nothing", async () => {
   const app = createApp(db, fakeProvider);
   const { id } = await startGame(app);
-  const drunk: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" })).json();
+  await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  const drunk: GameView = await (await answer(app, id, "use")).json();
   const again: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" })).json();
   expect(again.record).toEqual(drunk.record);
   expect(again.moves[1]!.applied).toEqual([]);
@@ -178,6 +269,7 @@ test("the game, its story and its record survive a server restart", async () => 
   const app = createApp(db, fakeProvider);
   const { id } = await startGame(app);
   await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  await answer(app, id, "use");
   const played: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I light the lantern" })).json();
   db.close();
 
@@ -192,7 +284,7 @@ test("That's wrong: the flag and its note are saved on that move, survive a rest
   const path = join(dir, "app.db");
   const app = createApp(db, fakeProvider);
   const { id } = await startGame(app);
-  await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  await post(app, `/api/games/${id}/moves`, { action: "I fight the goblin" });
   const played: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I light the lantern" })).json();
 
   const res = await post(app, `/api/games/${id}/moves/1/flag`, { note: "  I never had a potion  " });
@@ -221,7 +313,7 @@ test("New session: story and record are unchanged, the session number goes up, a
   const app = createApp(db, fakeProvider);
   const { id } = await startGame(app);
   expect(await (await app.request("/api/events/count")).json()).toEqual({ session_started: 1 });
-  const before: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" })).json();
+  const before: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I fight the goblin" })).json();
   expect(before.session).toBe(1);
 
   const res = await post(app, `/api/games/${id}/sessions`, {});
@@ -264,7 +356,7 @@ test("a move that needs luck shows the engine's d20 roll, narrated and saved wit
   expect(res.status).toBe(200);
   const game: GameView = await res.json();
   expect(game.moves).toEqual([
-    { seq: 1, action: "I climb the crumbling wall", roll: 14, narration: expect.stringContaining("14"), applied: [], refused: [], session: 1, flag: null },
+    { seq: 1, action: "I climb the crumbling wall", roll: 14, narration: expect.stringContaining("14"), applied: [], refused: [], session: 1, flag: null, kept: [], hp: null },
   ]);
   expect(game.record).toEqual(before.record);
   db.close();
@@ -376,7 +468,7 @@ test("a database from before rolls opens: its moves load with no roll and new mo
   const upgraded = openDb(path);
   try {
     const app = createApp(upgraded, fakeProvider, fixed(0.65));
-    expect((await latest(app)).moves[0]!.roll).toBeNull();
+    expect((await latest(app)).moves[0]).toMatchObject({ roll: null, kept: [] });
     const game: GameView = await (await post(app, "/api/games/1/moves", { action: "I climb" })).json();
     expect(game.moves.map((m) => m.roll)).toEqual([null, 14]);
   } finally {

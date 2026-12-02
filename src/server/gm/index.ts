@@ -1,5 +1,5 @@
 import { rollD20, type Random } from "../engine/dice";
-import { applyChanges, type Outcome } from "../engine/record";
+import { applyChanges, type ItemUse, type Outcome, type ProposedChange, type WorldRecord } from "../engine/record";
 import { claudeSubscription } from "./claude";
 import { fakeProvider } from "./fake";
 import type { GmInput, GmNarration, GmProvider, GmReply } from "./provider";
@@ -59,4 +59,17 @@ export async function playTurn(gm: GmProvider, input: GmInput, random: Random): 
   if (second.refused.length > 0)
     unusable(`the game master again proposed changes the record doesn't allow: ${second.refused.map((r) => r.reason).join("; ")}`);
   return { narration: retry.narration, roll, ...second, refused: first.refused };
+}
+
+/**
+ * The turn as if its shortfalls had not been proposed: the engine applies its other applied changes again to
+ * record (the one the turn was played against), so each item that would have been wasted is kept.
+ * Taking away heals only lowers hit points later in the move, so this leaves no shortfall of its own; at worst
+ * the character dies sooner, and the changes after that are refused and stored as refused.
+ */
+export function keepItems(record: WorldRecord, turn: Turn): Turn & { kept: ItemUse[] } {
+  const kept = turn.shortfalls.map((s) => s.change);
+  const wasted = new Set<ProposedChange>(kept); // the very objects in turn.applied
+  const outcome = applyChanges(record, turn.applied.filter((c) => !wasted.has(c)));
+  return { narration: turn.narration, roll: turn.roll, ...outcome, refused: [...turn.refused, ...outcome.refused], kept };
 }
