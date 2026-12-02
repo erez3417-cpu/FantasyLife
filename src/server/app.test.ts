@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
 import { createApp } from "./app";
-import { openDb, recordEvent, saveMove, type GameView } from "./db";
+import { loadGame, openDb, recordEvent, saveMove, type GameView } from "./db";
 import type { Random } from "./engine/dice";
 import { providerFromEnv, type GmProvider } from "./gm";
 import { fakeProvider } from "./gm/fake";
@@ -199,6 +199,21 @@ test("at 0 hit points the character is dead for good: further moves are refused,
   expect((await post(restarted, `/api/games/${id}/moves`, { action: "I drink the potion" })).status).toBe(409);
   expect(calls).toBe(0);
   expect(await latest(restarted)).toEqual(dead);
+});
+
+test("after a death, a new game starts with a fresh character and the dead game stays saved", async () => {
+  const app = createApp(db, fakeProvider, fixed());
+  const { id } = await startGame(app);
+  for (let i = 0; i < 4; i++) await post(app, `/api/games/${id}/moves`, { action: "I fight the goblin" });
+  const dead = loadGame(db, id)!;
+  expect(dead.record.character.dead).toBe(true);
+
+  const fresh = await startGame(app);
+  expect(fresh.id).not.toBe(id);
+  expect(fresh.record.character).toMatchObject({ hp: 10, dead: false });
+  expect(await latest(app)).toEqual(fresh);
+  expect(loadGame(db, id)).toEqual(dead);
+  expect(db.query("SELECT COUNT(*) AS n FROM games").get()).toEqual({ n: 2 });
 });
 
 test("replaying the same moves with the same rolls gives exactly the same game", async () => {

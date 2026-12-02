@@ -68,6 +68,17 @@ function Prompt({ label, button, send }: { label: string; button: string; send: 
   );
 }
 
+// Asked in place of the move form once the character is dead. A native button, focused on arrival,
+// so Enter or Space answers it. Yes leads to the name form; the dead game stays saved.
+export function StoryOver({ onNewGame }: { onNewGame: () => void }) {
+  return (
+    <div role="group" aria-labelledby="story-over">
+      <p id="story-over">Your story is over. Start a new game?</p>
+      <button type="button" autoFocus onClick={onNewGame}>Yes, start a new game</button>
+    </div>
+  );
+}
+
 export function App() {
   // undefined: still loading; null: no game yet.
   const [game, setGame] = useState<GameView | null | undefined>(undefined);
@@ -112,17 +123,21 @@ export function App() {
             </li>
           ))}
         </ol>
-        <Prompt
-          label="What do you do?"
-          button="Send"
-          send={async (action) => setGame(await call(`/api/games/${game.id}/moves`, { action }))}
-        />
+        {character.dead ? (
+          <StoryOver onNewGame={() => setGame(null)} />
+        ) : (
+          <Prompt
+            label="What do you do?"
+            button="Send"
+            send={async (action) => setGame(await call(`/api/games/${game.id}/moves`, { action }))}
+          />
+        )}
       </section>
       <aside style={{ flex: 1, minWidth: 220, border: "1px solid #ccc", borderRadius: 8, padding: "0 16px 16px" }}>
         <h2>Record</h2>
         <p><strong>{character.name}</strong></p>
         <p>Hit points: {character.hp}</p>
-        {character.dead && <p role="status"><strong>Dead.</strong> {character.name}'s story is over.</p>}
+        {character.dead && <p role="status"><strong>Dead.</strong></p>}
         <p>Items:</p>
         <ul>
           {character.items.map((item, i) => <li key={i}>{item}</li>)}
