@@ -25,7 +25,7 @@ A general chat holds the whole game in its memory, and its memory runs out. Here
 ## The bet
 
 - **Hypothesis:** If we ship FantasyLife's first release, the owner's group will play long sessions without the world falling apart, because the game master works from a record kept by code instead of its own memory.
-- **Signal:** contradictions flagged by players with "That's wrong", per 100 moves, and the length of the longest session. A **move** is one player action plus the game master's reply. A **session** is a stretch of moves in one game with no gap longer than 2 hours.
+- **Signal:** contradictions flagged by players with "That's wrong", per 100 moves, and the length of the longest session. A **move** is one player action plus the game master's reply. A **session** is the moves in one game from its start, or from a player pressing "New session", up to the next "New session"; it has no time limit, however long the pause between moves.
 - **Command:** `bun run stats` prints exactly five lines:
   ```
   sessions: <n>
@@ -74,12 +74,13 @@ The factory files one phase at a time. Each phase leaves the game playable.
 ### Phase 1: One hero, one game master
 
 - **Proves:** the anti-forgetting loop runs end to end: player move, code-rolled dice, AI narration, code-applied changes to a saved record, and players can flag contradictions.
-- **Outcome:** the player starts a game with one character (name, hit points, a few items), types an action, and the game master replies. When luck matters, code rolls the die and shows it. The game master proposes changes; code applies the possible ones and refuses the rest. The record is shown beside the story. At 0 hit points the character dies for good. Every game-master reply has a "That's wrong" button. The game master runs on the owner's signed-in Claude command; with none available, the screen says how to set one up.
+- **Outcome:** the player starts a game with one character (name, hit points, a few items), types an action, and the game master replies. When luck matters, code rolls the die and shows it. The game master proposes changes; code applies the possible ones and refuses the rest. The record is shown beside the story. At 0 hit points the character dies for good. Every game-master reply has a "That's wrong" button. A "New session" button starts a new session in the same game, with the story and record carried on unchanged. The game master runs on the owner's signed-in Claude command; with none available, the screen says how to set one up.
 - **Acceptance:**
   - [ ] The app starts with one command, and the player can start a game, take moves, and see dice results and record changes beside the story; a refused change leaves the record unchanged.
   - [ ] A character at 0 hit points is shown as dead and further moves are refused.
   - [ ] The story, the record and the flags survive a server restart.
   - [ ] `bun run stats` prints the five lines from "The bet", with zeros on an empty database.
+  - [ ] Pressing "New session" starts a new session in the same game without changing the story or record; `bun run stats` counts it as a new session, and a long pause between moves without a press does not.
   - [ ] One command runs every test, using a fake game master, and CI runs it on every pull request.
 - **Before Phase 2 is filed:** Phase 1 is merged, and the owner plays 10 moves, flags one reply, restarts the server, and sees the story, record and flag still there and counted by `bun run stats`.
 
@@ -125,7 +126,6 @@ The factory files one phase at a time. Each phase leaves the game playable.
 
 ## Open questions
 
-- [ ] Confirm: a session is a stretch of moves in one game with no gap longer than 2 hours.
 - [ ] Confirm: a character starts with 10 hit points and three items, and a luck roll is one 20-sided die. Settle in Phase 1 by playing a few moves.
 - [ ] Confirm: the game master decides when a roll is needed, and code rolls it; the game master never invents a roll result.
 - [ ] Confirm: during the bet's window the owner runs the game on their own machine and friends reach it through a tunnel or the local network. Settle by picking how friends connect before Phase 4 merges.
