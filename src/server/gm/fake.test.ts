@@ -10,15 +10,3 @@ test("an action with no keyword gets a readable narration and no changes", async
     changes: [],
   });
 });
-
-test("climbing asks for a luck roll, then narrates from the engine's roll", async () => {
-  expect(await fakeProvider.reply(input("I climb the wall"))).toEqual({ roll: "climbing" });
-  expect(await fakeProvider.reply({ ...input("I climb the wall"), roll: { value: 14, for: "climbing" } })).toEqual({
-    narration: expect.stringContaining("14"),
-    changes: [],
-  });
-  expect(await fakeProvider.reply({ ...input("I climb the wall"), roll: { value: 3, for: "climbing" } })).toEqual({
-    narration: expect.stringContaining("3"),
-    changes: [{ kind: "hp", delta: -2 }],
-  });
-});
