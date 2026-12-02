@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database as SqliteFile } from "bun:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
 import { createApp } from "./app";
-import { loadGame, openDb, recordEvent, saveMove, type GameView } from "./db";
+import { countEvents, createGame, flagMove, loadGame, openDb, saveMove, startSession, type GameView } from "./db";
 import type { Random } from "./engine/dice";
 import type { Character, ProposedChange } from "./engine/record";
 import { providerFromEnv, type GmProvider } from "./gm";
@@ -31,21 +31,58 @@ test("health answers ok", async () => {
   expect(await res.text()).toBe("ok");
 });
 
-test("events are counted by type, with zeros for types not seen", async () => {
-  expect(await (await createApp(db, fakeProvider).request("/api/events/count")).json()).toEqual({ opened: 0 });
-  recordEvent(db, "opened");
-  recordEvent(db, "opened");
-  expect(await (await createApp(db, fakeProvider).request("/api/events/count")).json()).toEqual({ opened: 2 });
-});
+const ZERO_STATS = "sessions: 0\nmoves: 0\nflagged: 0\nflagged_per_100_moves: 0.0\nlongest_session_moves: 0";
 
-test("stats prints the same format with no database at all", () => {
+// Runs `bun run stats` against DATA_DIR `dataDir`. Close every handle on its database first.
+function stats(dataDir: string): string {
+  const p = Bun.spawnSync(["bun", "scripts/stats.ts"], { env: { ...process.env, DATA_DIR: dataDir }, stdout: "pipe" });
+  return p.stdout.toString().trim();
+}
+
+test("stats prints the five lines with zeros when there is no database at all, and creates none", () => {
   const empty = mkdtempSync(join(tmpdir(), "stats-test-"));
   try {
-    const p = Bun.spawnSync(["bun", "scripts/stats.ts"], { env: { ...process.env, DATA_DIR: empty }, stdout: "pipe" });
-    expect(p.stdout.toString().trim()).toBe("opened 0");
+    expect(stats(empty)).toBe(ZERO_STATS);
+    expect(existsSync(join(empty, "app.db"))).toBe(false);
   } finally {
     rmSync(empty, { recursive: true, force: true });
   }
+});
+
+test("stats prints the five lines with zeros on an empty database", () => {
+  db.close();
+  expect(stats(dir)).toBe(ZERO_STATS);
+  db = openDb(join(dir, "app.db")); // afterEach closes this handle
+});
+
+// Saves `n` moves on the game, `apart` milliseconds apart (an hour unless given).
+function play(id: number, n: number, apart = 3_600_000) {
+  const record = loadGame(db, id)!.record;
+  const from = new Date("2026-01-01T00:00:00Z").getTime();
+  for (let i = 0; i < n; i++) {
+    saveMove(db, id, { action: "I look", roll: null, narration: "Nothing stirs.", applied: [], refused: [], record }, new Date(from + i * apart));
+  }
+}
+
+test("stats matches a hand count: game A 12 moves, New session, 30 moves with 1 flag; game B 5 moves", () => {
+  const a = createGame(db, "Ayla");
+  play(a, 12);
+  startSession(db, a);
+  play(a, 30);
+  expect(flagMove(db, a, 20, "the goblin was already dead")).toBe(true);
+  play(createGame(db, "Bran"), 5);
+  db.close();
+  expect(stats(dir)).toBe("sessions: 3\nmoves: 47\nflagged: 1\nflagged_per_100_moves: 2.1\nlongest_session_moves: 30");
+  db = openDb(join(dir, "app.db")); // afterEach closes this handle
+});
+
+test("a long pause between moves without a press stays in the same session", () => {
+  const id = createGame(db, "Ayla");
+  play(id, 3, 10 * 24 * 3_600_000); // ten days apart
+  expect(loadGame(db, id)!.moves.map((m) => m.session)).toEqual([1, 1, 1]);
+  db.close();
+  expect(stats(dir)).toBe("sessions: 1\nmoves: 3\nflagged: 0\nflagged_per_100_moves: 0.0\nlongest_session_moves: 3");
+  db = openDb(join(dir, "app.db")); // afterEach closes this handle
 });
 
 const post = (app: ReturnType<typeof createApp>, path: string, body: unknown) =>
@@ -79,6 +116,8 @@ test("drinking the potion: the narration is saved and the engine applies +3 hit 
       narration: expect.stringContaining("potion"),
       applied: [{ kind: "use_item", item: "healing potion", hp: 3, consumed: true }],
       refused: [],
+      session: 1,
+      flag: null,
     },
   ]);
 });
@@ -136,6 +175,52 @@ test("the game, its story and its record survive a server restart", async () => 
   expect(reopened.record.character.hp).toBe(10);
 });
 
+test("That's wrong: the flag and its note are saved on that move, survive a restart, and leave the record alone", async () => {
+  const path = join(dir, "app.db");
+  const app = createApp(db, fakeProvider);
+  const { id } = await startGame(app);
+  await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  const played: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I light the lantern" })).json();
+
+  const res = await post(app, `/api/games/${id}/moves/1/flag`, { note: "  I never had a potion  " });
+  expect(res.status).toBe(200);
+  const flagged: GameView = await res.json();
+  expect(flagged.moves.map((m) => m.flag)).toEqual([{ note: "I never had a potion" }, null]);
+  expect(flagged.record).toEqual(played.record);
+  // A second press keeps the first flag; the note is optional.
+  expect((await post(app, `/api/games/${id}/moves/1/flag`, { note: "again" })).status).toBe(200);
+  const both: GameView = await (await post(app, `/api/games/${id}/moves/2/flag`, {})).json();
+  expect(both.moves.map((m) => m.flag)).toEqual([{ note: "I never had a potion" }, { note: "" }]);
+  db.close();
+
+  db = openDb(path); // afterEach closes this handle
+  expect(await (await createApp(db, fakeProvider).request("/api/games/latest")).json()).toEqual(both);
+});
+
+test("flagging a move or game that doesn't exist is 404", async () => {
+  const app = createApp(db, fakeProvider);
+  const { id } = await startGame(app);
+  expect((await post(app, `/api/games/${id}/moves/1/flag`, { note: "" })).status).toBe(404);
+  expect((await post(app, "/api/games/999/moves/1/flag", { note: "" })).status).toBe(404);
+});
+
+test("New session: story and record are unchanged, the session number goes up, and the next move is saved in it", async () => {
+  const app = createApp(db, fakeProvider);
+  const { id } = await startGame(app);
+  expect(await (await app.request("/api/events/count")).json()).toEqual({ session_started: 1 });
+  const before: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" })).json();
+  expect(before.session).toBe(1);
+
+  const res = await post(app, `/api/games/${id}/sessions`, {});
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ ...before, session: 2 });
+  expect(await (await app.request("/api/events/count")).json()).toEqual({ session_started: 2 });
+
+  const next: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I look" })).json();
+  expect(next.moves.map((m) => m.session)).toEqual([1, 2]);
+  expect((await post(app, "/api/games/999/sessions", {})).status).toBe(404);
+});
+
 test("no game yet: latest is null", async () => {
   expect(await (await createApp(db, fakeProvider).request("/api/games/latest")).json()).toBeNull();
 });
@@ -166,7 +251,7 @@ test("a move that needs luck shows the engine's d20 roll, narrated and saved wit
   expect(res.status).toBe(200);
   const game: GameView = await res.json();
   expect(game.moves).toEqual([
-    { seq: 1, action: "I climb the crumbling wall", roll: 14, narration: expect.stringContaining("14"), applied: [], refused: [] },
+    { seq: 1, action: "I climb the crumbling wall", roll: 14, narration: expect.stringContaining("14"), applied: [], refused: [], session: 1, flag: null },
   ]);
   expect(game.record).toEqual(before.record);
   db.close();
@@ -355,6 +440,39 @@ test("a database from before stored records: each move gets its record once, and
     upgraded.close();
     upgraded = openDb(path);
     expect(loadGame(upgraded, 1)!.record).toEqual(edited);
+  } finally {
+    upgraded.close();
+  }
+});
+
+test("a database from before sessions: each game is one session holding its moves, and new moves join it", async () => {
+  const path = join(dir, "old.db");
+  const old = new SqliteFile(path, { create: true });
+  old.exec(`CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, at TEXT NOT NULL);
+    CREATE TABLE games (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL);
+    CREATE TABLE characters (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER NOT NULL, name TEXT NOT NULL,
+      start_hp INTEGER NOT NULL, start_items TEXT NOT NULL);
+    CREATE TABLE moves (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER NOT NULL, seq INTEGER NOT NULL,
+      action TEXT NOT NULL, narration TEXT NOT NULL, applied TEXT NOT NULL, refused TEXT NOT NULL, at TEXT NOT NULL,
+      roll INTEGER, record TEXT, UNIQUE (game_id, seq));
+    INSERT INTO events (type, at) VALUES ('opened', '2026-01-01T00:00:00Z');
+    INSERT INTO games (created_at) VALUES ('2026-01-01T00:00:00Z'), ('2026-01-02T00:00:00Z');
+    INSERT INTO characters (game_id, name, start_hp, start_items) VALUES (1, 'Ayla', 10, '["rope"]'), (2, 'Bran', 10, '["rope"]');
+    INSERT INTO moves (game_id, seq, action, narration, applied, refused, at, record)
+      VALUES (1, 1, 'I look', 'Nothing stirs.', '[]', '[]', '2026-01-01T00:00:00Z', '{"character":{"name":"Ayla","hp":10,"items":["rope"],"dead":false}}'),
+             (2, 1, 'I look', 'Nothing stirs.', '[]', '[]', '2026-01-02T00:00:00Z', '{"character":{"name":"Bran","hp":10,"items":["rope"],"dead":false}}');`);
+  old.close();
+
+  let upgraded = openDb(path);
+  try {
+    expect(countEvents(upgraded)).toEqual({ session_started: 2 });
+    expect(loadGame(upgraded, 1)!.moves.map((m) => m.session)).toEqual([1]);
+    const game: GameView = await (await post(createApp(upgraded, fakeProvider), "/api/games/1/moves", { action: "I look" })).json();
+    expect(game.session).toBe(1);
+    expect(game.moves.map((m) => m.session)).toEqual([1, 1]);
+    upgraded.close();
+    upgraded = openDb(path);
+    expect(countEvents(upgraded)).toEqual({ session_started: 2 }); // the upgrade runs once
   } finally {
     upgraded.close();
   }
