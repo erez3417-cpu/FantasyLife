@@ -14,6 +14,6 @@ export const fakeProvider: GmProvider = {
       return { narration: "You reach for your lantern to light the way.", changes: [{ kind: "use_item", item: "lantern" }] };
     if (a.includes("rope"))
       return { narration: "You uncoil your rope and tie it fast.", changes: [{ kind: "use_item", item: "rope" }] };
-    return { narration: `You ${action.trim()}. Nothing stirs.`, changes: [] };
+    return { narration: `You try: "${action.trim()}". Nothing stirs.`, changes: [] };
   },
 };
