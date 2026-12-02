@@ -57,8 +57,7 @@ export function createApp(db: Database, gm: GmProvider, random: Random = Math.ra
       const record = loadGame(db, id)!.record;
       const refusal = moveRefusal(record);
       if (refusal) return refusal;
-      const { applied, refused } = applyChanges(record, turn.changes);
-      saveMove(db, id, { action, roll: turn.roll, narration: turn.narration, applied, refused });
+      saveMove(db, id, { action, roll: turn.roll, narration: turn.narration, ...applyChanges(record, turn.changes) });
       return null;
     })();
     if (late) return c.json({ error: late }, 409);
