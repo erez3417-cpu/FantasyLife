@@ -99,6 +99,7 @@ export function App() {
           {game.moves.map((m) => (
             <li key={m.seq} style={{ marginBottom: 16 }}>
               <p style={{ fontWeight: 600, margin: "0 0 4px" }}>&gt; {m.action}</p>
+              {m.roll !== null && <p style={{ margin: "0 0 4px", fontStyle: "italic" }}>Luck roll (d20): {m.roll}</p>}
               <p style={{ margin: "0 0 4px" }}>{m.narration}</p>
               {m.applied.length > 0 && (
                 <p style={{ margin: "0 0 4px", color: "seagreen" }}>{m.applied.map(describe).join(", ")}</p>
@@ -121,6 +122,7 @@ export function App() {
         <h2>Record</h2>
         <p><strong>{character.name}</strong></p>
         <p>Hit points: {character.hp}</p>
+        {character.dead && <p role="status"><strong>Dead.</strong> {character.name}'s story is over.</p>}
         <p>Items:</p>
         <ul>
           {character.items.map((item, i) => <li key={i}>{item}</li>)}

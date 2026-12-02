@@ -5,7 +5,8 @@ const STARTING_HP = 10;
 // The PRD's example kit. In this slice the player only picks a name.
 const STARTING_ITEMS = ["healing potion", "rope", "dagger"] as const;
 
-export type Character = { name: string; hp: number; items: string[] };
+// dead is set by the engine when hit points reach 0, and nothing ever clears it.
+export type Character = { name: string; hp: number; items: string[]; dead: boolean };
 export type WorldRecord = { character: Character };
 
 export type ProposedChange =
@@ -21,13 +22,15 @@ export type RefusedChange = { change: ProposedChange; reason: string };
 export type Outcome = { record: WorldRecord; applied: ProposedChange[]; refused: RefusedChange[] };
 
 export function startingRecord(name: string): WorldRecord {
-  return { character: { name, hp: STARTING_HP, items: [...STARTING_ITEMS] } };
+  return { character: { name, hp: STARTING_HP, items: [...STARTING_ITEMS], dead: false } };
 }
 
 const sameItem = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 // One change against one character: the changed character, or the reason it is refused.
+// Every change to a dead character is refused, so death is final.
 function applyOne(c: Character, change: ProposedChange): Character | string {
+  if (c.dead) return `${c.name} is dead`;
   switch (change.kind) {
     case "hp":
       return changeHp(c, change.delta);
@@ -57,7 +60,14 @@ const without = (c: Character, at: number): Character => ({ ...c, items: c.items
 
 function changeHp(c: Character, delta: number): Character | string {
   if (!Number.isInteger(delta) || delta === 0) return `hit point change ${delta} is not a whole non-zero number`;
-  return { ...c, hp: Math.max(0, c.hp + delta) };
+  const hp = Math.max(0, c.hp + delta);
+  return { ...c, hp, dead: hp === 0 };
+}
+
+/** Why the character can take no move, or null when they can. The one owner of "a dead character takes no moves". */
+export function moveRefusal(record: WorldRecord): string | null {
+  const { character } = record;
+  return character.dead ? `${character.name} is dead and can take no more moves.` : null;
 }
 
 /** Applies the proposed changes in order, each against the record the ones before it left. Never mutates its input. */

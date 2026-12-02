@@ -43,6 +43,9 @@ export function openDb(path: string): Database {
     at TEXT NOT NULL,
     UNIQUE (game_id, seq)
   );`);
+  // Added with dice, for new databases and older ones alike: the move's luck roll (1 to 20), NULL when none.
+  const moveColumns = db.query("PRAGMA table_info(moves)").all() as { name: string }[];
+  if (!moveColumns.some((col) => col.name === "roll")) db.exec("ALTER TABLE moves ADD COLUMN roll INTEGER;");
   return db;
 }
 
@@ -60,7 +63,14 @@ export function countEvents(db: Database): Record<EventType, number> {
   return counts;
 }
 
-export type Move = { seq: number; action: string; narration: string; applied: ProposedChange[]; refused: RefusedChange[] };
+export type Move = {
+  seq: number;
+  action: string;
+  roll: number | null; // the engine's d20 luck roll, when the game master asked for one
+  narration: string;
+  applied: ProposedChange[];
+  refused: RefusedChange[];
+};
 export type GameView = { id: number; record: WorldRecord; moves: Move[] };
 
 /** Starts a game with one character, as the engine's startingRecord makes it. */
@@ -89,21 +99,30 @@ export function loadGame(db: Database, id: number): GameView | null {
     | { name: string; start_hp: number; start_items: string }
     | null;
   if (!c) return null;
-  const rows = db.query("SELECT seq, action, narration, applied, refused FROM moves WHERE game_id = ? ORDER BY seq").all(id) as {
+  const rows = db.query("SELECT seq, action, roll, narration, applied, refused FROM moves WHERE game_id = ? ORDER BY seq").all(id) as {
     seq: number;
     action: string;
+    roll: number | null;
     narration: string;
     applied: string;
     refused: string;
   }[];
   const moves = rows.map((r) => ({ ...r, applied: JSON.parse(r.applied), refused: JSON.parse(r.refused) }));
-  const start: WorldRecord = { character: { name: c.name, hp: c.start_hp, items: JSON.parse(c.start_items) } };
+  const start: WorldRecord = { character: { name: c.name, hp: c.start_hp, items: JSON.parse(c.start_items), dead: false } };
   return { id, record: recordFrom(start, moves.map((m) => m.applied)), moves };
 }
 
 export function saveMove(db: Database, gameId: number, move: Omit<Move, "seq">, at = new Date()): void {
   db.query(
-    `INSERT INTO moves (game_id, seq, action, narration, applied, refused, at)
-     VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM moves WHERE game_id = ?1), ?2, ?3, ?4, ?5, ?6)`,
-  ).run(gameId, move.action, move.narration, JSON.stringify(move.applied), JSON.stringify(move.refused), at.toISOString());
+    `INSERT INTO moves (game_id, seq, action, roll, narration, applied, refused, at)
+     VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM moves WHERE game_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7)`,
+  ).run(
+    gameId,
+    move.action,
+    move.roll,
+    move.narration,
+    JSON.stringify(move.applied),
+    JSON.stringify(move.refused),
+    at.toISOString(),
+  );
 }

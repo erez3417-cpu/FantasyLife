@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Database as SqliteFile } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
 import { createApp } from "./app";
-import { openDb, recordEvent, type GameView } from "./db";
+import { openDb, recordEvent, saveMove, type GameView } from "./db";
+import type { Random } from "./engine/dice";
 import { providerFromEnv, type GmProvider } from "./gm";
 import { fakeProvider } from "./gm/fake";
 
@@ -55,7 +57,7 @@ async function startGame(app = createApp(db, fakeProvider)): Promise<GameView> {
 
 test("starting a game gives a named character 10 hit points and three items", async () => {
   const game = await startGame();
-  expect(game.record).toEqual({ character: { name: "Ayla", hp: 10, items: ["healing potion", "rope", "dagger"] } });
+  expect(game.record).toEqual({ character: { name: "Ayla", hp: 10, items: ["healing potion", "rope", "dagger"], dead: false } });
   expect(game.moves).toEqual([]);
   expect((await post(createApp(db, fakeProvider), "/api/games", { name: "  " })).status).toBe(400);
 });
@@ -66,11 +68,12 @@ test("drinking the potion: the narration is saved and the engine applies +3 hit 
   const res = await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
   expect(res.status).toBe(200);
   const game: GameView = await res.json();
-  expect(game.record.character).toEqual({ name: "Ayla", hp: 13, items: ["rope", "dagger"] });
+  expect(game.record.character).toEqual({ name: "Ayla", hp: 13, items: ["rope", "dagger"], dead: false });
   expect(game.moves).toEqual([
     {
       seq: 1,
       action: "I drink the potion",
+      roll: null,
       narration: expect.stringContaining("potion"),
       applied: [{ kind: "use_item", item: "healing potion", hp: 3, consumed: true }],
       refused: [],
@@ -137,4 +140,126 @@ test("GM_PROVIDER defaults to fake and an unknown name stops startup", () => {
   expect(providerFromEnv({})).toBe(fakeProvider);
   expect(providerFromEnv({ GM_PROVIDER: "fake" })).toBe(fakeProvider);
   expect(() => providerFromEnv({ GM_PROVIDER: "nope" })).toThrow();
+});
+
+// A random source giving these values in order; asked once more than that, it fails the test loudly.
+function fixed(...values: number[]): Random {
+  return () => {
+    const next = values.shift();
+    if (next === undefined) throw new Error("rolled more dice than the test fixed");
+    return next;
+  };
+}
+
+const latest = async (app: ReturnType<typeof createApp>): Promise<GameView> => (await app.request("/api/games/latest")).json();
+
+test("a move that needs luck shows the engine's d20 roll, narrated and saved with the move", async () => {
+  const path = join(dir, "app.db");
+  const app = createApp(db, fakeProvider, fixed(0.65));
+  const before = await startGame(app);
+  const res = await post(app, `/api/games/${before.id}/moves`, { action: "I climb the crumbling wall" });
+  expect(res.status).toBe(200);
+  const game: GameView = await res.json();
+  expect(game.moves).toEqual([
+    { seq: 1, action: "I climb the crumbling wall", roll: 14, narration: expect.stringContaining("14"), applied: [], refused: [] },
+  ]);
+  expect(game.record).toEqual(before.record);
+  db.close();
+
+  db = openDb(path); // afterEach closes this handle
+  expect((await latest(createApp(db, fakeProvider))).moves[0]!.roll).toBe(14);
+});
+
+test("at 0 hit points the character is dead for good: further moves are refused, even after a restart", async () => {
+  const path = join(dir, "app.db");
+  let calls = 0;
+  const counting: GmProvider = { reply: (input) => (calls++, fakeProvider.reply(input)) };
+  const app = createApp(db, counting, fixed());
+  const { id } = await startGame(app);
+  const hps: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const game: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I fight the goblin" })).json();
+    hps.push(game.record.character.hp);
+  }
+  expect(hps).toEqual([7, 4, 1, 0]);
+  const dead = await latest(app);
+  expect(dead.record.character.dead).toBe(true);
+
+  calls = 0;
+  const refused = await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  expect(refused.status).toBe(409);
+  expect((await refused.json()).error).toBe("Ayla is dead and can take no more moves.");
+  expect(calls).toBe(0);
+  expect(await latest(app)).toEqual(dead);
+  db.close();
+
+  db = openDb(path); // afterEach closes this handle
+  const restarted = createApp(db, counting, fixed());
+  expect(await latest(restarted)).toEqual(dead);
+  expect((await post(restarted, `/api/games/${id}/moves`, { action: "I drink the potion" })).status).toBe(409);
+  expect(calls).toBe(0);
+  expect(await latest(restarted)).toEqual(dead);
+});
+
+test("replaying the same moves with the same rolls gives exactly the same game", async () => {
+  const actions = ["I climb the wall", "I fight the goblin", "I climb the wall", "I drink the potion"];
+  const play = async (database: Database) => {
+    const app = createApp(database, fakeProvider, fixed(0.1, 0.65));
+    const { id } = await startGame(app);
+    for (const action of actions) expect((await post(app, `/api/games/${id}/moves`, { action })).status).toBe(200);
+    const { id: _, ...game } = await latest(app);
+    return game;
+  };
+  const first = await play(db);
+  const other = openDb(join(dir, "other.db"));
+  try {
+    expect(await play(other)).toEqual(first);
+  } finally {
+    other.close();
+  }
+  expect(first.moves.map((m) => m.roll)).toEqual([3, null, 14, null]);
+  expect(first.record.character.hp).toBe(10 - 2 - 3 + 3);
+});
+
+test("a character who dies while a move waits on the game master: that move is refused and not saved", async () => {
+  let id = 0;
+  const racing: GmProvider = {
+    async reply() {
+      saveMove(db, id, { action: "another player's move", roll: null, narration: "A blow.", applied: [{ kind: "hp", delta: -10 }], refused: [] });
+      return { narration: "You walk on.", changes: [] };
+    },
+  };
+  const app = createApp(db, racing, fixed());
+  id = (await startGame(app)).id;
+  const res = await post(app, `/api/games/${id}/moves`, { action: "I walk" });
+  expect(res.status).toBe(409);
+  const game = await latest(app);
+  expect(game.moves.map((m) => m.action)).toEqual(["another player's move"]);
+  expect(game.record.character).toMatchObject({ hp: 0, dead: true });
+});
+
+test("a database from before rolls opens: its moves load with no roll and new moves save one", async () => {
+  const path = join(dir, "old.db");
+  const old = new SqliteFile(path, { create: true });
+  old.exec(`CREATE TABLE games (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL);
+    CREATE TABLE characters (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER NOT NULL, name TEXT NOT NULL,
+      start_hp INTEGER NOT NULL, start_items TEXT NOT NULL);
+    CREATE TABLE moves (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER NOT NULL, seq INTEGER NOT NULL,
+      action TEXT NOT NULL, narration TEXT NOT NULL, applied TEXT NOT NULL, refused TEXT NOT NULL, at TEXT NOT NULL,
+      UNIQUE (game_id, seq));
+    INSERT INTO games (created_at) VALUES ('2026-01-01T00:00:00Z');
+    INSERT INTO characters (game_id, name, start_hp, start_items) VALUES (1, 'Ayla', 10, '["rope"]');
+    INSERT INTO moves (game_id, seq, action, narration, applied, refused, at)
+      VALUES (1, 1, 'I look', 'Nothing stirs.', '[]', '[]', '2026-01-01T00:00:00Z');`);
+  old.close();
+
+  const upgraded = openDb(path);
+  try {
+    const app = createApp(upgraded, fakeProvider, fixed(0.65));
+    expect((await latest(app)).moves[0]!.roll).toBeNull();
+    const game: GameView = await (await post(app, "/api/games/1/moves", { action: "I climb" })).json();
+    expect(game.moves.map((m) => m.roll)).toEqual([null, 14]);
+  } finally {
+    upgraded.close();
+  }
 });
