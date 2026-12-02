@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseReply } from "./reply";
+import { parseReply, UNUSABLE_REPLY } from "./reply";
 
 test("a well-formed reply comes back with only its known fields", () => {
   const raw = {
@@ -26,7 +26,7 @@ test("a well-formed reply comes back with only its known fields", () => {
   expect(parseReply({ roll: "climbing", value: 20 })).toEqual({ roll: "climbing" });
 });
 
-test("a reply with missing or wrong-typed fields is rejected whole, naming what is wrong", () => {
+test("a reply with missing or wrong-typed fields is rejected whole: the player is told to send again, the log names what is wrong", () => {
   const narrated = (change: unknown) => ({ narration: "x", changes: [{ kind: "hp", delta: -1 }, change] });
   for (const [raw, where] of [
     ["You drink.", "not an object"],
@@ -41,5 +41,5 @@ test("a reply with missing or wrong-typed fields is rejected whole, naming what 
     [narrated({ kind: "use_item", item: "potion", consumed: "yes" }), "changes[1] has consumed"],
     [narrated("heal"), "changes[1] is not an object"],
   ] as const)
-    expect(() => parseReply(raw)).toThrow(where);
+    expect(() => parseReply(raw)).toThrow(expect.objectContaining({ message: UNUSABLE_REPLY, cause: expect.stringContaining(where) }));
 });

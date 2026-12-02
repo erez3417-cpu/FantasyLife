@@ -48,7 +48,10 @@ export function createApp(db: Database, gm: GmProvider, random: Random = Math.ra
       const story = game.moves.slice(-STORY_MOVES).map((m) => ({ action: m.action, narration: m.narration }));
       turn = await playTurn(gm, { action, record: game.record, story }, random);
     } catch (e) {
-      return c.json({ error: `The game master failed: ${e instanceof Error ? e.message : String(e)}` }, 502);
+      // The message is written for the player (what's wrong and what to do); a technical cause goes to the log.
+      const error = e instanceof Error ? e : new Error(String(e));
+      console.error(`Move on game ${id} failed: ${error.message}${error.cause ? ` (${error.cause})` : ""}`);
+      return c.json({ error: error.message }, 502);
     }
 
     // The game master judged its proposals against the record it was given, so save only if that is still

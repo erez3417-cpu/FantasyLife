@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { Random } from "../engine/dice";
 import { startingRecord, type RefusedChange, type WorldRecord } from "../engine/record";
 import { playTurn, type GmInput, type GmProvider } from ".";
+import { UNUSABLE_REPLY } from "./reply";
 
 const input: GmInput = { action: "I climb the crumbling wall", record: startingRecord("Ayla"), story: [] };
 
@@ -19,6 +20,8 @@ function scripted(...replies: unknown[]): GmProvider & { asked: GmInput[] } {
   };
 }
 const fixed = (value: number): Random => () => value;
+// The move fails as unusable: the player is told to send again, and the cause (for the log) contains `reason`.
+const unusable = (reason: string) => expect.objectContaining({ message: UNUSABLE_REPLY, cause: expect.stringContaining(reason) });
 const noRandom: Random = () => {
   throw new Error("rolled without being asked");
 };
@@ -38,7 +41,7 @@ test("a roll value the game master supplies is not used: the engine's roll wins"
 
 test("asking for a second roll in the same move is a bad reply", async () => {
   const gm = scripted({ roll: "climbing" }, { roll: "again" });
-  await expect(playTurn(gm, input, fixed(0.5))).rejects.toThrow("asked for a roll a second time");
+  await expect(playTurn(gm, input, fixed(0.5))).rejects.toThrow(unusable("asked for a roll a second time"));
 });
 
 test("a plain narration asks once, rolls nothing and returns no roll", async () => {
@@ -83,18 +86,18 @@ test("healing sent apart from removing a missing potion heals nothing: the whole
   expect(turn.applied).toEqual([]);
   expect(turn.narration).toBe("You have no potion left.");
 
-  await expect(playTurn(scripted(separate, separate), drink, noRandom)).rejects.toThrow("again proposed changes the record doesn't allow");
+  await expect(playTurn(scripted(separate, separate), drink, noRandom)).rejects.toThrow(unusable("again proposed changes the record doesn't allow"));
 });
 
 test("a malformed reply fails the move, whether first, after a roll, or on the re-ask", async () => {
   const bad = { narration: "x", changes: [{ kind: "hp", delta: "3" }] };
   const refusedOnce = { narration: "You drink.", changes: [{ kind: "lose_item", item: "healing potion" }] };
-  await expect(playTurn(scripted(bad), drink, noRandom)).rejects.toThrow("malformed");
-  await expect(playTurn(scripted({ roll: "luck" }, bad), drink, fixed(0.5))).rejects.toThrow("malformed");
-  await expect(playTurn(scripted(refusedOnce, bad), drink, noRandom)).rejects.toThrow("malformed");
+  await expect(playTurn(scripted(bad), drink, noRandom)).rejects.toThrow(unusable("malformed"));
+  await expect(playTurn(scripted({ roll: "luck" }, bad), drink, fixed(0.5))).rejects.toThrow(unusable("malformed"));
+  await expect(playTurn(scripted(refusedOnce, bad), drink, noRandom)).rejects.toThrow(unusable("malformed"));
 });
 
 test("asking for a roll on the re-ask after a refusal is a bad reply", async () => {
   const gm = scripted({ narration: "You drink.", changes: [{ kind: "lose_item", item: "healing potion" }] }, { roll: "luck" });
-  await expect(playTurn(gm, drink, noRandom)).rejects.toThrow("after its changes were refused");
+  await expect(playTurn(gm, drink, noRandom)).rejects.toThrow(unusable("after its changes were refused"));
 });

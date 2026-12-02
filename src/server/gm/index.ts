@@ -3,7 +3,7 @@ import { applyChanges, type ProposedChange, type RefusedChange } from "../engine
 import { claudeSubscription } from "./claude";
 import { fakeProvider } from "./fake";
 import type { GmInput, GmNarration, GmProvider, GmReply } from "./provider";
-import { parseReply } from "./reply";
+import { parseReply, unusable } from "./reply";
 
 export type { GmInput, GmNarration, GmProvider, GmReply, GmRollRequest } from "./provider";
 
@@ -36,7 +36,7 @@ export async function playTurn(gm: GmProvider, input: GmInput, random: Random): 
   const ask = async (asked: GmInput): Promise<GmReply> => parseReply(await gm.reply(asked));
   const narration = async (asked: GmInput, rollRequested: string): Promise<GmNarration> => {
     const reply = await ask(asked);
-    if ("roll" in reply) throw new Error(`the game master asked for a roll ${rollRequested}`);
+    if ("roll" in reply) unusable(`the game master asked for a roll ${rollRequested}`);
     return reply;
   };
 
@@ -56,6 +56,6 @@ export async function playTurn(gm: GmProvider, input: GmInput, random: Random): 
   const retry = await narration({ ...asked, refused: first.refused }, "after its changes were refused");
   const second = applyChanges(input.record, retry.changes);
   if (second.refused.length > 0)
-    throw new Error(`the game master again proposed changes the record doesn't allow: ${second.refused.map((r) => r.reason).join("; ")}`);
+    unusable(`the game master again proposed changes the record doesn't allow: ${second.refused.map((r) => r.reason).join("; ")}`);
   return { narration: retry.narration, roll, applied: second.applied, refused: first.refused };
 }

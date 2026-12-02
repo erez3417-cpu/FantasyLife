@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startingRecord } from "../engine/record";
 import { claudeProvider } from "./claude";
@@ -38,10 +41,19 @@ test("output that isn't claude's JSON is an error", async () => {
   await expect(standIn("garbage").reply(input)).rejects.toThrow("couldn't be read: this is not json");
 });
 
-test("a claude command that doesn't answer in time is stopped and is an error", async () => {
-  const started = performance.now();
-  await expect(standIn("hang", 300).reply(input)).rejects.toThrow("didn't answer within 0.3 seconds");
-  expect(performance.now() - started).toBeLessThan(10_000);
+test("a claude command that doesn't answer in time is stopped and is an error, even behind a wrapper script", async () => {
+  // Like claude.cmd on Windows: the wrapper is what gets killed, while the stand-in it started keeps the pipes open.
+  const dir = mkdtempSync(join(tmpdir(), "claude-wrapper-"));
+  try {
+    const windows = process.platform === "win32";
+    const wrapper = join(dir, windows ? "claude.cmd" : "claude");
+    writeFileSync(wrapper, windows ? `@bun "${fixture}" %*\r\n` : `#!/bin/sh\nbun "${fixture}" "$@"\n`, { mode: 0o755 });
+    const started = performance.now();
+    await expect(claudeProvider([wrapper, "hang"], 300).reply(input)).rejects.toThrow("didn't answer within 0.3 seconds");
+    expect(performance.now() - started).toBeLessThan(10_000);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("no claude command: the setup message says to install it or use the fake game master", async () => {

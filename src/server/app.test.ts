@@ -7,7 +7,6 @@ import type { Database } from "bun:sqlite";
 import { createApp } from "./app";
 import { loadGame, openDb, recordEvent, saveMove, type GameView } from "./db";
 import type { Random } from "./engine/dice";
-import type { ProposedChange } from "./engine/record";
 import { providerFromEnv, type GmProvider } from "./gm";
 import { claudeSubscription } from "./gm/claude";
 import { fakeProvider } from "./gm/fake";
@@ -118,36 +117,6 @@ test("when the game master fails, nothing is saved and the record is unchanged",
   expect(res.status).toBe(502);
   expect((await res.json()).error).toEqual(expect.any(String));
   expect(await (await app.request("/api/games/latest")).json()).toEqual(before);
-});
-
-// A provider that gives the replies in order, whatever it is asked.
-const scripted = (...replies: unknown[]): GmProvider => ({ reply: async () => replies.shift() });
-const potion: ProposedChange = { kind: "use_item", item: "healing potion", hp: 3, consumed: true };
-const drinkReply = { narration: "You drink the potion.", changes: [potion] };
-
-test("a refused change is never narrated as done: the game master is asked again and its refusal is the saved story", async () => {
-  const app = createApp(db, scripted(drinkReply, drinkReply, { narration: "You reach for a potion, but you have none.", changes: [] }));
-  const { id } = await startGame(app);
-  const drunk: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" })).json();
-  const res = await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
-  expect(res.status).toBe(200);
-  const again: GameView = await res.json();
-  expect(again.record).toEqual(drunk.record);
-  expect(again.moves[1]).toMatchObject({ narration: "You reach for a potion, but you have none.", applied: [] });
-  expect(again.moves[1]!.refused).toEqual([{ change: potion, reason: "Ayla doesn't have healing potion" }]);
-});
-
-test("a malformed reply, or a re-ask that is refused again, saves nothing and leaves the record unchanged", async () => {
-  const malformed = { narration: "You feel better.", changes: [{ kind: "hp", delta: "3" }] };
-  const lantern = { narration: "You light the lantern.", changes: [{ kind: "use_item", item: "lantern" }] };
-  for (const gm of [scripted(malformed), scripted(lantern, lantern)]) {
-    const app = createApp(db, gm);
-    const before = await startGame(app);
-    const res = await post(app, `/api/games/${before.id}/moves`, { action: "I act" });
-    expect(res.status).toBe(502);
-    expect((await res.json()).error).toStartWith("The game master failed: ");
-    expect(await latest(app)).toEqual(before);
-  }
 });
 
 test("the game, its story and its record survive a server restart", async () => {

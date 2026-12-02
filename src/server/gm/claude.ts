@@ -30,9 +30,17 @@ export function claudeProvider(command: string[] = ["claude"], timeoutMs = 120_0
           throw new Error(`The claude command wasn't found. Install Claude Code and sign in, ${OR_FAKE}`);
         throw new Error(`The claude command couldn't be started: ${e instanceof Error ? e.message : String(e)}`);
       }
-      const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-      if (proc.signalCode !== null) // ended by a signal: Bun's timeout killed it
+      // Output is read while the command runs, so a full pipe can't stall it, but it is awaited only after a normal exit:
+      // when the timeout kills a wrapper (Windows' claude.cmd), the claude it started can keep the pipes open,
+      // so then the reads are cancelled instead.
+      const readers = [proc.stdout.getReader(), proc.stderr.getReader()] as const;
+      const output = Promise.all([readAll(readers[0]), readAll(readers[1])]);
+      const code = await proc.exited;
+      if (proc.signalCode !== null) { // ended by a signal: Bun's timeout killed it
+        for (const reader of readers) reader.cancel();
         throw new Error(`The claude command didn't answer within ${timeoutMs / 1000} seconds. Check that claude works in a terminal, ${OR_FAKE}`);
+      }
+      const [stdout, stderr] = await output;
 
       // The envelope print mode writes: the model's text in result, is_error when claude itself failed.
       const envelope = readJson(stdout) as { is_error?: unknown; result?: unknown } | null | undefined;
@@ -42,15 +50,21 @@ export function claudeProvider(command: string[] = ["claude"], timeoutMs = 120_0
         throw new Error(`The claude command failed: ${envelope.result || firstLine(stderr)}. If it is signed out, run claude in a terminal and sign in; ${OR_FAKE}`);
 
       // The game master's reply is one JSON object; slicing to its braces tolerates a ```json fence around it.
+      // Text that isn't JSON comes back undefined, which playTurn's shape check rejects.
       const text = envelope.result;
-      const reply = readJson(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
-      if (reply === undefined) throw new Error("the game master's reply is not JSON");
-      return reply;
+      return readJson(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
     },
   };
 }
 
 export const claudeSubscription = claudeProvider();
+
+async function readAll(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = "";
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) text += decoder.decode(chunk.value, { stream: true });
+  return text + decoder.decode();
+}
 
 // Parsed JSON, or undefined when the text isn't JSON.
 function readJson(text: string): unknown {
