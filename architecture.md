@@ -35,7 +35,7 @@
 ## Data
 - A **game** has characters, a move log, and (from Phase 3) story plan versions.
 - A **character** has a name, hit points, items, and alive or dead.
-- A **move** is one player action, its dice rolls, the game master's narration, the changes applied and the changes refused.
+- A **move** is one player action, its dice rolls, the game master's narration, the changes applied and the changes refused, and the record after it (hit points, items, alive or dead). A game's record is its latest move's stored record; loading reads it and never re-runs rules, so a rule change affects only moves made after it.
 - A **flag** is a player's "That's wrong" on one move, with an optional note.
 - From Phase 2: **places**, **people** (characters the game master controls) and **facts**, each tied to the move that set or changed it; and **summaries** of older story.
 - A **story plan version** holds the premise, goal, open threads, and the reason for the revision. It is never sent to a player.

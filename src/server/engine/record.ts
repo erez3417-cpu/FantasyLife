@@ -88,7 +88,10 @@ export function applyChanges(record: WorldRecord, proposed: ProposedChange[]): O
   return { record: { character }, applied, refused };
 }
 
-/** The current record: the starting record with each move's applied changes folded in, in order. */
+/**
+ * The starting record with each move's applied changes folded in, in order, under the current rules.
+ * A replay, for checking determinism: the running app never loads a game through it, since each move stores its record.
+ */
 export function recordFrom(start: WorldRecord, appliedPerMove: ProposedChange[][]): WorldRecord {
   return appliedPerMove.reduce((record, applied) => applyChanges(record, applied).record, start);
 }

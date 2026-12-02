@@ -28,7 +28,7 @@ const noRandom: Random = () => {
 
 test("a roll request: the engine rolls a d20, gives it to the game master, and returns it", async () => {
   const gm = scripted({ roll: "climbing" }, { narration: "Up you go.", changes: [] });
-  expect(await playTurn(gm, input, fixed(0.65))).toEqual({ narration: "Up you go.", roll: 14, applied: [], refused: [] });
+  expect(await playTurn(gm, input, fixed(0.65))).toEqual({ narration: "Up you go.", roll: 14, applied: [], refused: [], record: input.record });
   expect(gm.asked).toEqual([input, { ...input, roll: { value: 14, for: "climbing" } }]);
 });
 
@@ -46,7 +46,7 @@ test("asking for a second roll in the same move is a bad reply", async () => {
 
 test("a plain narration asks once, rolls nothing and returns no roll", async () => {
   const gm = scripted({ narration: "Nothing stirs.", changes: [] });
-  expect(await playTurn(gm, input, noRandom)).toEqual({ narration: "Nothing stirs.", roll: null, applied: [], refused: [] });
+  expect(await playTurn(gm, input, noRandom)).toEqual({ narration: "Nothing stirs.", roll: null, applied: [], refused: [], record: input.record });
   expect(gm.asked).toHaveLength(1);
 });
 
@@ -65,6 +65,7 @@ test("a refused change: the game master is asked once more, told what was refuse
     roll: null,
     applied: [{ kind: "hp", delta: -1 }],
     refused: [missingPotion],
+    record: { character: { ...noPotion.character, hp: 6 } },
   });
   expect(gm.asked).toEqual([drink, { ...drink, refused: [missingPotion] }]);
 });

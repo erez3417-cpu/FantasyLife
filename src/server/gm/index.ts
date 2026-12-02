@@ -1,5 +1,5 @@
 import { rollD20, type Random } from "../engine/dice";
-import { applyChanges, type ProposedChange, type RefusedChange } from "../engine/record";
+import { applyChanges, type Outcome } from "../engine/record";
 import { claudeSubscription } from "./claude";
 import { fakeProvider } from "./fake";
 import type { GmInput, GmNarration, GmProvider, GmReply } from "./provider";
@@ -21,8 +21,9 @@ export function providerFromEnv(env: Record<string, string | undefined> = proces
   return provider;
 }
 
-// One move as the game master and the engine settled it, ready to save. roll is null when none was asked for.
-export type Turn = { narration: string; roll: number | null; applied: ProposedChange[]; refused: RefusedChange[] };
+// One move as the game master and the engine settled it, ready to save: the engine's outcome (the changes
+// applied and refused, and the record they leave) with the narration. roll is null when none was asked for.
+export type Turn = { narration: string; roll: number | null } & Outcome;
 
 /**
  * One move's exchange with the game master, with its proposals judged by the engine against input.record.
@@ -51,11 +52,11 @@ export async function playTurn(gm: GmProvider, input: GmInput, random: Random): 
   } else reply = firstReply;
 
   const first = applyChanges(input.record, reply.changes);
-  if (first.refused.length === 0) return { narration: reply.narration, roll, applied: first.applied, refused: [] };
+  if (first.refused.length === 0) return { narration: reply.narration, roll, ...first };
 
   const retry = await narration({ ...asked, refused: first.refused }, "after its changes were refused");
   const second = applyChanges(input.record, retry.changes);
   if (second.refused.length > 0)
     unusable(`the game master again proposed changes the record doesn't allow: ${second.refused.map((r) => r.reason).join("; ")}`);
-  return { narration: retry.narration, roll, applied: second.applied, refused: first.refused };
+  return { narration: retry.narration, roll, ...second, refused: first.refused };
 }
