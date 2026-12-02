@@ -2,6 +2,8 @@
 // The game master only proposes changes; applyChanges decides which ones happen.
 
 const STARTING_HP = 10;
+// A character's maximum is their starting hit points; it does not change in this release.
+export const MAX_HP = STARTING_HP;
 // The PRD's example kit. In this slice the player only picks a name.
 const STARTING_ITEMS = ["healing potion", "rope", "dagger"] as const;
 
@@ -10,7 +12,7 @@ export type Character = { name: string; hp: number; items: string[]; dead: boole
 export type WorldRecord = { character: Character };
 
 export type ProposedChange =
-  | { kind: "hp"; delta: number } // + heals, - harms
+  | { kind: "hp"; delta: number } // + heals (never above MAX_HP), - harms
   | { kind: "gain_item"; item: string }
   | { kind: "lose_item"; item: string } // removed from the items
   // Must be held. What using it does travels with it, so the effect is refused with the item:
@@ -60,7 +62,7 @@ const without = (c: Character, at: number): Character => ({ ...c, items: c.items
 
 function changeHp(c: Character, delta: number): Character | string {
   if (!Number.isInteger(delta) || delta === 0) return `hit point change ${delta} is not a whole non-zero number`;
-  const hp = Math.max(0, c.hp + delta);
+  const hp = Math.min(MAX_HP, Math.max(0, c.hp + delta));
   return { ...c, hp, dead: hp === 0 };
 }
 

@@ -68,7 +68,7 @@ test("drinking the potion: the narration is saved and the engine applies +3 hit 
   const res = await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
   expect(res.status).toBe(200);
   const game: GameView = await res.json();
-  expect(game.record.character).toEqual({ name: "Ayla", hp: 13, items: ["rope", "dagger"], dead: false });
+  expect(game.record.character).toEqual({ name: "Ayla", hp: 10, items: ["rope", "dagger"], dead: false });
   expect(game.moves).toEqual([
     {
       seq: 1,
@@ -129,7 +129,7 @@ test("the game, its story and its record survive a server restart", async () => 
   const reopened = await (await createApp(db, fakeProvider).request("/api/games/latest")).json();
   expect(reopened).toEqual(played);
   expect(reopened.moves).toHaveLength(2);
-  expect(reopened.record.character.hp).toBe(13);
+  expect(reopened.record.character.hp).toBe(10);
 });
 
 test("no game yet: latest is null", async () => {

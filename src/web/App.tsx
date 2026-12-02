@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { GameView } from "../server/db";
-import type { ProposedChange } from "../server/engine/record";
+import { MAX_HP, type ProposedChange } from "../server/engine/record";
 
 // Sends a request and returns the server's GameView, or throws the server's error message.
 async function call(path: string, body?: unknown): Promise<GameView | null> {
@@ -144,7 +144,7 @@ export function GameScreen({ game, move, onNewGame }: { game: GameView; move: (a
       <aside style={{ flex: 1, minWidth: 220, border: "1px solid #ccc", borderRadius: 8, padding: "0 16px 16px" }}>
         <h2>Record</h2>
         <p><strong>{character.name}</strong></p>
-        <p>Hit points: {character.hp}</p>
+        <p>{`Hit points: ${character.hp} / ${MAX_HP}`}</p>
         {character.dead && <p role="status"><strong>Dead.</strong></p>}
         <p>Items:</p>
         <ul>
