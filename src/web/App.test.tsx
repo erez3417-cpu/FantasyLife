@@ -20,6 +20,11 @@ test("a living character: the move's roll is shown with it, and the move form is
   expect(html).not.toContain('role="status"');
 });
 
+test("the record shows hit points as current out of the maximum", () => {
+  const wounded: GameView = { ...climbed, record: { character: { ...climbed.record.character, hp: 8 } } };
+  expect(render(wounded)).toContain("Hit points: 8 / 10");
+});
+
 test("a dead character: shown as dead, and a focused button asks for a new game instead of the move form", () => {
   const dead: GameView = { ...climbed, record: { character: { ...climbed.record.character, hp: 0, dead: true } } };
   const html = render(dead);

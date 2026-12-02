@@ -14,7 +14,7 @@
 
 ## Shape
 - Browser UI -> HTTP API -> game engine -> SQLite file. In Phase 4 the server also pushes each move to every browser in the game.
-- **Game engine** (server side, plain TypeScript, no AI): owns the world record and the rules. It rolls dice, applies or refuses proposed changes, and marks death at 0 hit points. Dice take an injectable random source, so tests and replays are exact.
+- **Game engine** (server side, plain TypeScript, no AI): owns the world record and the rules. It rolls dice, applies or refuses proposed changes, keeps hit points between 0 and the starting 10 (healing never goes above it), and marks death at 0 hit points. Dice take an injectable random source, so tests and replays are exact.
 - **Game master** (server side): builds what the AI is given each move from the record, the recent story and (from Phase 3) the story plan; asks the AI for narration plus proposed changes in a fixed structured format; when the AI's reply asks for a luck roll instead, has the engine roll and asks again with the result, so the AI never supplies a roll; hands the proposals to the engine. It never writes to the record itself.
 - **Providers**: the game master talks to one small interface with interchangeable implementations, chosen by `GM_PROVIDER`:
   - `fake`: predictable canned replies; every test uses it.

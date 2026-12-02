@@ -3,9 +3,9 @@ import { applyChanges, recordFrom, startingRecord, type ProposedChange, type Wor
 
 const potion: ProposedChange[] = [{ kind: "use_item", item: "healing potion", hp: 3, consumed: true }];
 
-test("drinking the potion heals 3 and uses it up", () => {
+test("drinking the potion at full health leaves 10 and still uses it up", () => {
   const out = applyChanges(startingRecord("Ayla"), potion);
-  expect(out.record.character).toEqual({ name: "Ayla", hp: 13, items: ["rope", "dagger"], dead: false });
+  expect(out.record.character).toEqual({ name: "Ayla", hp: 10, items: ["rope", "dagger"], dead: false });
   expect(out.applied).toEqual(potion);
   expect(out.refused).toEqual([]);
 });
@@ -79,6 +79,18 @@ const withHp = (hp: number): WorldRecord => {
   const start = startingRecord("Ayla");
   return { character: { ...start.character, hp } };
 };
+
+test("healing never goes above the starting 10 hit points; damage is unchanged", () => {
+  const heal: ProposedChange = { kind: "hp", delta: 3 };
+  expect(applyChanges(withHp(8), [heal]).record.character.hp).toBe(10);
+  const atFull = applyChanges(withHp(10), [heal]);
+  expect(atFull.record.character.hp).toBe(10);
+  expect(atFull.applied).toEqual([heal]);
+  const drank = applyChanges(withHp(8), potion);
+  expect(drank.record.character).toMatchObject({ hp: 10, items: ["rope", "dagger"] });
+  expect(drank.applied).toEqual(potion);
+  expect(applyChanges(withHp(4), [{ kind: "hp", delta: -2 }]).record.character.hp).toBe(2);
+});
 
 test("death is final: a heal in the same move as the killing blow is refused", () => {
   const out = applyChanges(withHp(1), [{ kind: "hp", delta: -3 }, ...potion]);
