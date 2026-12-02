@@ -7,6 +7,7 @@ import type { Database } from "bun:sqlite";
 import { createApp } from "./app";
 import { loadGame, openDb, recordEvent, saveMove, type GameView } from "./db";
 import type { Random } from "./engine/dice";
+import type { Character, ProposedChange } from "./engine/record";
 import { providerFromEnv, type GmProvider } from "./gm";
 import { fakeProvider } from "./gm/fake";
 
@@ -240,7 +241,9 @@ test("a character who dies while a move waits on the game master: that move is r
   let id = 0;
   const racing: GmProvider = {
     async reply() {
-      saveMove(db, id, { action: "another player's move", roll: null, narration: "A blow.", applied: [{ kind: "hp", delta: -10 }], refused: [] });
+      const blow = { kind: "hp", delta: -10 } as const;
+      const record = { character: { name: "Ayla", hp: 0, items: ["healing potion", "rope", "dagger"], dead: true } };
+      saveMove(db, id, { action: "another player's move", roll: null, narration: "A blow.", applied: [blow], refused: [], record });
       return { narration: "You walk on.", changes: [] };
     },
   };
@@ -274,6 +277,80 @@ test("a database from before rolls opens: its moves load with no roll and new mo
     expect((await latest(app)).moves[0]!.roll).toBeNull();
     const game: GameView = await (await post(app, "/api/games/1/moves", { action: "I climb" })).json();
     expect(game.moves.map((m) => m.roll)).toEqual([null, 14]);
+  } finally {
+    upgraded.close();
+  }
+});
+
+// Saves a move as if the engine had produced `character`, whatever the current rules would compute from `applied`.
+const saveAs = (id: number, applied: ProposedChange[], character: Character) =>
+  saveMove(db, id, { action: "an older move", roll: null, narration: "Something happened.", applied, refused: [], record: { character } });
+
+test("a game loads the record stored with its latest move, not what the current rules make of its history", async () => {
+  const path = join(dir, "app.db");
+  const { id } = await startGame();
+  // Saved under rules without the healing cap: the potion took Ayla from 10 to 13, so four hits leave her at 1.
+  // Replayed under the cap she would be at 10, then -2: dead.
+  saveAs(id, [{ kind: "use_item", item: "healing potion", hp: 3, consumed: true }], { name: "Ayla", hp: 13, items: ["rope", "dagger"], dead: false });
+  for (const hp of [10, 7, 4, 1]) saveAs(id, [{ kind: "hp", delta: -3 }], { name: "Ayla", hp, items: ["rope", "dagger"], dead: false });
+  const alive = { name: "Ayla", hp: 1, items: ["rope", "dagger"], dead: false };
+  expect(loadGame(db, id)!.record.character).toEqual(alive);
+  db.close();
+
+  db = openDb(path); // afterEach closes this handle
+  const app = createApp(db, fakeProvider, fixed(0.65));
+  expect((await latest(app)).record.character).toEqual(alive);
+  const res = await post(app, `/api/games/${id}/moves`, { action: "I climb the wall" });
+  expect(res.status).toBe(200);
+  expect(((await res.json()) as GameView).record.character).toEqual(alive);
+});
+
+test("a character stored dead stays dead, whatever the current rules make of their history", async () => {
+  const path = join(dir, "app.db");
+  const { id } = await startGame();
+  saveAs(id, [], { name: "Ayla", hp: 0, items: ["healing potion", "rope", "dagger"], dead: true });
+  db.close();
+
+  db = openDb(path); // afterEach closes this handle
+  let calls = 0;
+  const counting: GmProvider = { reply: (input) => (calls++, fakeProvider.reply(input)) };
+  const app = createApp(db, counting, fixed());
+  expect((await latest(app)).record.character).toMatchObject({ hp: 0, dead: true });
+  expect((await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" })).status).toBe(409);
+  expect(calls).toBe(0);
+});
+
+test("a database from before stored records: each move gets its record once, and from then on it is read", async () => {
+  const path = join(dir, "old.db");
+  const old = new SqliteFile(path, { create: true });
+  old.exec(`CREATE TABLE games (id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL);
+    CREATE TABLE characters (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER NOT NULL, name TEXT NOT NULL,
+      start_hp INTEGER NOT NULL, start_items TEXT NOT NULL);
+    CREATE TABLE moves (id INTEGER PRIMARY KEY AUTOINCREMENT, game_id INTEGER NOT NULL, seq INTEGER NOT NULL,
+      action TEXT NOT NULL, narration TEXT NOT NULL, applied TEXT NOT NULL, refused TEXT NOT NULL, at TEXT NOT NULL,
+      roll INTEGER, UNIQUE (game_id, seq));
+    INSERT INTO games (created_at) VALUES ('2026-01-01T00:00:00Z');
+    INSERT INTO characters (game_id, name, start_hp, start_items) VALUES (1, 'Ayla', 10, '["rope"]');
+    INSERT INTO moves (game_id, seq, action, narration, applied, refused, at)
+      VALUES (1, 1, 'I fight', 'A cut.', '[{"kind":"hp","delta":-3}]', '[]', '2026-01-01T00:00:00Z'),
+             (1, 2, 'I search', 'A lantern.', '[{"kind":"gain_item","item":"lantern"}]', '[]', '2026-01-01T00:00:00Z');`);
+  old.close();
+
+  const filled = [
+    { character: { name: "Ayla", hp: 7, items: ["rope"], dead: false } },
+    { character: { name: "Ayla", hp: 7, items: ["rope", "lantern"], dead: false } },
+  ];
+  let upgraded = openDb(path);
+  try {
+    const stored = upgraded.query("SELECT record FROM moves ORDER BY seq").all() as { record: string }[];
+    expect(stored.map((m) => JSON.parse(m.record))).toEqual(filled);
+    expect(loadGame(upgraded, 1)!.record).toEqual(filled[1]!);
+
+    const edited = { character: { name: "Ayla", hp: 2, items: [], dead: false } };
+    upgraded.query("UPDATE moves SET record = ? WHERE seq = 2").run(JSON.stringify(edited));
+    upgraded.close();
+    upgraded = openDb(path);
+    expect(loadGame(upgraded, 1)!.record).toEqual(edited);
   } finally {
     upgraded.close();
   }

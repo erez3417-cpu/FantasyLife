@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { recordFrom, startingRecord, type ProposedChange, type RefusedChange, type WorldRecord } from "./engine/record";
+import { applyChanges, startingRecord, type Outcome, type ProposedChange, type RefusedChange, type WorldRecord } from "./engine/record";
 
 // Every event the app records, named once. The server writes them and `bun run stats` reads them,
 // so both import this list instead of typing the strings. Add your product's events here.
@@ -19,8 +19,8 @@ export function openDb(path: string): Database {
     type TEXT NOT NULL,
     at TEXT NOT NULL
   );`);
-  // A game's record is never stored: it is its characters' starting state with the moves' applied changes
-  // folded in by the engine (see loadGame). The move log is its only owner.
+  // A game's record is stored with each move: the record that move left (see saveMove). A game's record is its
+  // latest move's stored record, or its character's starting state when it has no moves. Loading never runs rules.
   db.exec(`CREATE TABLE IF NOT EXISTS games (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL
@@ -46,6 +46,23 @@ export function openDb(path: string): Database {
   // Added with dice, for new databases and older ones alike: the move's luck roll (1 to 20), NULL when none.
   const moveColumns = db.query("PRAGMA table_info(moves)").all() as { name: string }[];
   if (!moveColumns.some((col) => col.name === "roll")) db.exec("ALTER TABLE moves ADD COLUMN roll INTEGER;");
+  // Added with stored records: the JSON WorldRecord the move left. Moves saved before it get theirs here, once,
+  // from their applied changes under the current rules; every move saved from then on writes its own.
+  // One transaction, so the column never exists with records missing.
+  if (!moveColumns.some((col) => col.name === "record")) {
+    db.transaction(() => {
+      db.exec("ALTER TABLE moves ADD COLUMN record TEXT;");
+      const games = db.query("SELECT DISTINCT game_id AS id FROM moves").all() as { id: number }[];
+      for (const game of games) {
+        let record = startOf(db, game.id)!;
+        const moves = db.query("SELECT id, applied FROM moves WHERE game_id = ? ORDER BY seq").all(game.id) as { id: number; applied: string }[];
+        for (const move of moves) {
+          record = applyChanges(record, JSON.parse(move.applied)).record;
+          db.query("UPDATE moves SET record = ? WHERE id = ?").run(JSON.stringify(record), move.id);
+        }
+      }
+    })();
+  }
   return db;
 }
 
@@ -93,29 +110,37 @@ export function latestGameId(db: Database): number | null {
   return row.id;
 }
 
-/** The game, its move log, and its record as the engine folds it from the moves. */
-export function loadGame(db: Database, id: number): GameView | null {
-  const c = db.query("SELECT name, start_hp, start_items FROM characters WHERE game_id = ?").get(id) as
+/** The game's record before any move: its character's starting state. Null when there is no such game. */
+function startOf(db: Database, gameId: number): WorldRecord | null {
+  const c = db.query("SELECT name, start_hp, start_items FROM characters WHERE game_id = ?").get(gameId) as
     | { name: string; start_hp: number; start_items: string }
     | null;
-  if (!c) return null;
-  const rows = db.query("SELECT seq, action, roll, narration, applied, refused FROM moves WHERE game_id = ? ORDER BY seq").all(id) as {
+  return c && { character: { name: c.name, hp: c.start_hp, items: JSON.parse(c.start_items), dead: false } };
+}
+
+/** The game, its move log, and its record as stored with its latest move. Reads only: no rule runs here. */
+export function loadGame(db: Database, id: number): GameView | null {
+  const start = startOf(db, id);
+  if (!start) return null;
+  const rows = db.query("SELECT seq, action, roll, narration, applied, refused, record FROM moves WHERE game_id = ? ORDER BY seq").all(id) as {
     seq: number;
     action: string;
     roll: number | null;
     narration: string;
     applied: string;
     refused: string;
+    record: string;
   }[];
-  const moves = rows.map((r) => ({ ...r, applied: JSON.parse(r.applied), refused: JSON.parse(r.refused) }));
-  const start: WorldRecord = { character: { name: c.name, hp: c.start_hp, items: JSON.parse(c.start_items), dead: false } };
-  return { id, record: recordFrom(start, moves.map((m) => m.applied)), moves };
+  const moves = rows.map(({ record: _, ...r }) => ({ ...r, applied: JSON.parse(r.applied), refused: JSON.parse(r.refused) }));
+  const last = rows.at(-1);
+  return { id, record: last ? JSON.parse(last.record) : start, moves };
 }
 
-export function saveMove(db: Database, gameId: number, move: Omit<Move, "seq">, at = new Date()): void {
+/** Saves a move with the engine's outcome for it: what was applied, what was refused, and the record it left. */
+export function saveMove(db: Database, gameId: number, move: Omit<Move, "seq" | "applied" | "refused"> & Outcome, at = new Date()): void {
   db.query(
-    `INSERT INTO moves (game_id, seq, action, roll, narration, applied, refused, at)
-     VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM moves WHERE game_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7)`,
+    `INSERT INTO moves (game_id, seq, action, roll, narration, applied, refused, record, at)
+     VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM moves WHERE game_id = ?1), ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
   ).run(
     gameId,
     move.action,
@@ -123,6 +148,7 @@ export function saveMove(db: Database, gameId: number, move: Omit<Move, "seq">, 
     move.narration,
     JSON.stringify(move.applied),
     JSON.stringify(move.refused),
+    JSON.stringify(move.record),
     at.toISOString(),
   );
 }
