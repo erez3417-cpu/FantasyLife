@@ -7,7 +7,9 @@ import type { Database } from "bun:sqlite";
 import { createApp } from "./app";
 import { loadGame, openDb, recordEvent, saveMove, type GameView } from "./db";
 import type { Random } from "./engine/dice";
+import type { ProposedChange } from "./engine/record";
 import { providerFromEnv, type GmProvider } from "./gm";
+import { claudeSubscription } from "./gm/claude";
 import { fakeProvider } from "./gm/fake";
 
 let dir: string;
@@ -89,6 +91,7 @@ test("drinking the potion again once it is gone is refused and heals nothing", a
   expect(again.record).toEqual(drunk.record);
   expect(again.moves[1]!.applied).toEqual([]);
   expect(again.moves[1]!.refused).toHaveLength(1);
+  expect(again.moves[1]!.narration).not.toContain("drink it down");
 });
 
 test("using a lantern the character doesn't have is refused, saved as refused, and leaves the record unchanged", async () => {
@@ -117,6 +120,36 @@ test("when the game master fails, nothing is saved and the record is unchanged",
   expect(await (await app.request("/api/games/latest")).json()).toEqual(before);
 });
 
+// A provider that gives the replies in order, whatever it is asked.
+const scripted = (...replies: unknown[]): GmProvider => ({ reply: async () => replies.shift() });
+const potion: ProposedChange = { kind: "use_item", item: "healing potion", hp: 3, consumed: true };
+const drinkReply = { narration: "You drink the potion.", changes: [potion] };
+
+test("a refused change is never narrated as done: the game master is asked again and its refusal is the saved story", async () => {
+  const app = createApp(db, scripted(drinkReply, drinkReply, { narration: "You reach for a potion, but you have none.", changes: [] }));
+  const { id } = await startGame(app);
+  const drunk: GameView = await (await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" })).json();
+  const res = await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
+  expect(res.status).toBe(200);
+  const again: GameView = await res.json();
+  expect(again.record).toEqual(drunk.record);
+  expect(again.moves[1]).toMatchObject({ narration: "You reach for a potion, but you have none.", applied: [] });
+  expect(again.moves[1]!.refused).toEqual([{ change: potion, reason: "Ayla doesn't have healing potion" }]);
+});
+
+test("a malformed reply, or a re-ask that is refused again, saves nothing and leaves the record unchanged", async () => {
+  const malformed = { narration: "You feel better.", changes: [{ kind: "hp", delta: "3" }] };
+  const lantern = { narration: "You light the lantern.", changes: [{ kind: "use_item", item: "lantern" }] };
+  for (const gm of [scripted(malformed), scripted(lantern, lantern)]) {
+    const app = createApp(db, gm);
+    const before = await startGame(app);
+    const res = await post(app, `/api/games/${before.id}/moves`, { action: "I act" });
+    expect(res.status).toBe(502);
+    expect((await res.json()).error).toStartWith("The game master failed: ");
+    expect(await latest(app)).toEqual(before);
+  }
+});
+
 test("the game, its story and its record survive a server restart", async () => {
   const path = join(dir, "app.db");
   const app = createApp(db, fakeProvider);
@@ -136,8 +169,9 @@ test("no game yet: latest is null", async () => {
   expect(await (await createApp(db, fakeProvider).request("/api/games/latest")).json()).toBeNull();
 });
 
-test("GM_PROVIDER defaults to fake and an unknown name stops startup", () => {
-  expect(providerFromEnv({})).toBe(fakeProvider);
+test("GM_PROVIDER defaults to the signed-in claude command and an unknown name stops startup", () => {
+  expect(providerFromEnv({})).toBe(claudeSubscription);
+  expect(providerFromEnv({ GM_PROVIDER: "claude-subscription" })).toBe(claudeSubscription);
   expect(providerFromEnv({ GM_PROVIDER: "fake" })).toBe(fakeProvider);
   expect(() => providerFromEnv({ GM_PROVIDER: "nope" })).toThrow();
 });
@@ -236,7 +270,7 @@ test("replaying the same moves with the same rolls gives exactly the same game",
   expect(first.record.character.hp).toBe(10 - 2 - 3 + 3);
 });
 
-test("a character who dies while a move waits on the game master: that move is refused and not saved", async () => {
+test("a move that lands (here, killing the character) while another waits on the game master: the waiting one is refused and not saved", async () => {
   let id = 0;
   const racing: GmProvider = {
     async reply() {
