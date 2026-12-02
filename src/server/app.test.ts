@@ -9,6 +9,7 @@ import { loadGame, openDb, recordEvent, saveMove, type GameView } from "./db";
 import type { Random } from "./engine/dice";
 import type { Character, ProposedChange } from "./engine/record";
 import { providerFromEnv, type GmProvider } from "./gm";
+import { claudeSubscription } from "./gm/claude";
 import { fakeProvider } from "./gm/fake";
 
 let dir: string;
@@ -90,6 +91,7 @@ test("drinking the potion again once it is gone is refused and heals nothing", a
   expect(again.record).toEqual(drunk.record);
   expect(again.moves[1]!.applied).toEqual([]);
   expect(again.moves[1]!.refused).toHaveLength(1);
+  expect(again.moves[1]!.narration).not.toContain("drink it down");
 });
 
 test("using a lantern the character doesn't have is refused, saved as refused, and leaves the record unchanged", async () => {
@@ -108,13 +110,14 @@ test("a move to an unknown game is 404 and an empty action is 400", async () => 
   expect((await post(app, `/api/games/${id}/moves`, { action: " " })).status).toBe(400);
 });
 
-test("when the game master fails, nothing is saved and the record is unchanged", async () => {
-  const failing: GmProvider = { reply: async () => { throw new Error("signed out"); } };
+test("when the game master fails, the player sees its message, nothing is saved and the record is unchanged", async () => {
+  const message = "The game master is signed out. Sign in and send your action again.";
+  const failing: GmProvider = { reply: async () => { throw new Error(message, { cause: "exit code 1" }); } };
   const app = createApp(db, failing);
   const before = await startGame(app);
   const res = await post(app, `/api/games/${before.id}/moves`, { action: "I drink the potion" });
   expect(res.status).toBe(502);
-  expect((await res.json()).error).toEqual(expect.any(String));
+  expect((await res.json()).error).toBe(message);
   expect(await (await app.request("/api/games/latest")).json()).toEqual(before);
 });
 
@@ -137,8 +140,9 @@ test("no game yet: latest is null", async () => {
   expect(await (await createApp(db, fakeProvider).request("/api/games/latest")).json()).toBeNull();
 });
 
-test("GM_PROVIDER defaults to fake and an unknown name stops startup", () => {
-  expect(providerFromEnv({})).toBe(fakeProvider);
+test("GM_PROVIDER defaults to the signed-in claude command and an unknown name stops startup", () => {
+  expect(providerFromEnv({})).toBe(claudeSubscription);
+  expect(providerFromEnv({ GM_PROVIDER: "claude-subscription" })).toBe(claudeSubscription);
   expect(providerFromEnv({ GM_PROVIDER: "fake" })).toBe(fakeProvider);
   expect(() => providerFromEnv({ GM_PROVIDER: "nope" })).toThrow();
 });
@@ -237,7 +241,7 @@ test("replaying the same moves with the same rolls gives exactly the same game",
   expect(first.record.character.hp).toBe(10 - 2 - 3 + 3);
 });
 
-test("a character who dies while a move waits on the game master: that move is refused and not saved", async () => {
+test("a move that lands (here, killing the character) while another waits on the game master: the waiting one is refused and not saved", async () => {
   let id = 0;
   const racing: GmProvider = {
     async reply() {

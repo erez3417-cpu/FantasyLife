@@ -15,10 +15,10 @@
 ## Shape
 - Browser UI -> HTTP API -> game engine -> SQLite file. In Phase 4 the server also pushes each move to every browser in the game.
 - **Game engine** (server side, plain TypeScript, no AI): owns the world record and the rules. It rolls dice, applies or refuses proposed changes, keeps hit points between 0 and the starting 10 (healing never goes above it), and marks death at 0 hit points. Dice take an injectable random source, so tests and replays are exact.
-- **Game master** (server side): builds what the AI is given each move from the record, the recent story and (from Phase 3) the story plan; asks the AI for narration plus proposed changes in a fixed structured format; when the AI's reply asks for a luck roll instead, has the engine roll and asks again with the result, so the AI never supplies a roll; hands the proposals to the engine. It never writes to the record itself.
+- **Game master** (server side): builds what the AI is given each move from the record, the recent story and (from Phase 3) the story plan; asks the AI for narration plus proposed changes in a fixed structured format; checks every reply's shape before anything uses it (a malformed reply fails the move); when the AI's reply asks for a luck roll instead, has the engine roll and asks again with the result, so the AI never supplies a roll; hands the proposals to the engine. When the engine refuses a proposed change, it asks the AI once more, telling it what was refused and why, so the story never narrates a refused change as done; that reply is applied whole or the move fails. It never writes to the record itself.
 - **Providers**: the game master talks to one small interface with interchangeable implementations, chosen by `GM_PROVIDER`:
   - `fake`: predictable canned replies; every test uses it.
-  - `claude-subscription` (default for local play): runs the owner's signed-in `claude` command as a subprocess in print mode with JSON output.
+  - `claude-subscription` (default for local play): runs the owner's signed-in `claude` command as a subprocess in print mode with JSON output. Only plain flags go on its command line and the move goes in on stdin, so the same call works on Windows (where `claude` is a `.cmd` shim) and Linux.
   - `openrouter` (Phase 4, required for online play): `OPENROUTER_API_KEY` plus `OPENROUTER_MODEL`.
 - Data lives in one SQLite file at `data/app.db`, created on first start, never committed.
 

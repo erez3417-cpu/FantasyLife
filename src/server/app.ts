@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import type { Database } from "bun:sqlite";
 import { countEvents, createGame, latestGameId, loadGame, saveMove } from "./db";
 import type { Random } from "./engine/dice";
-import { applyChanges, moveRefusal } from "./engine/record";
+import { moveRefusal } from "./engine/record";
 import { playTurn, type GmProvider } from "./gm";
 
 // How much recent story the game master is given each move.
@@ -48,19 +48,20 @@ export function createApp(db: Database, gm: GmProvider, random: Random = Math.ra
       const story = game.moves.slice(-STORY_MOVES).map((m) => ({ action: m.action, narration: m.narration }));
       turn = await playTurn(gm, { action, record: game.record, story }, random);
     } catch (e) {
-      return c.json({ error: `The game master failed: ${e instanceof Error ? e.message : String(e)}` }, 502);
+      // The message is written for the player (what's wrong and what to do); a technical cause goes to the log.
+      const error = e instanceof Error ? e : new Error(String(e));
+      console.error(`Move on game ${id} failed: ${error.message}${error.cause ? ` (${error.cause})` : ""}`);
+      return c.json({ error: error.message }, 502);
     }
 
-    // Apply against the record as it is now, not as it was before the await, and save in the same transaction.
-    // The character may have died while this move waited on the game master: then nothing is saved.
-    const late = db.transaction(() => {
-      const record = loadGame(db, id)!.record;
-      const refusal = moveRefusal(record);
-      if (refusal) return refusal;
-      saveMove(db, id, { action, roll: turn.roll, narration: turn.narration, ...applyChanges(record, turn.changes) });
-      return null;
+    // The game master judged its proposals against the record it was given, so save only if that is still
+    // the record: no other move has landed (or killed the character) while this one waited.
+    const landed = db.transaction(() => {
+      if (loadGame(db, id)!.moves.length !== game.moves.length) return false;
+      saveMove(db, id, { action, ...turn });
+      return true;
     })();
-    if (late) return c.json({ error: late }, 409);
+    if (!landed) return c.json({ error: "The story moved on while the game master was answering. Send your action again." }, 409);
     return c.json(loadGame(db, id));
   });
 

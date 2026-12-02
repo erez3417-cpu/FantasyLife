@@ -1,12 +1,15 @@
-import type { ProposedChange, WorldRecord } from "../engine/record";
+import type { ProposedChange, RefusedChange, WorldRecord } from "../engine/record";
 
 // What the game master is given each move: the player's action, the record and the recent story.
-// roll is present only on the second ask of a move: the engine's roll, and what the game master asked it for.
+// roll is present only on an ask after a roll request: the engine's roll, and what the game master asked it for.
+// refused is present only on a re-ask: the engine refused these changes from the last reply, with reasons.
+// The game master narrates the attempt failing and proposes only changes the record allows.
 export type GmInput = {
   action: string;
   record: WorldRecord;
   story: { action: string; narration: string }[];
   roll?: { value: number; for: string };
+  refused?: RefusedChange[];
 };
 
 // The fixed structured format of every reply: either narration plus proposed changes for the engine,
@@ -17,6 +20,7 @@ export type GmRollRequest = { roll: string };
 export type GmReply = GmNarration | GmRollRequest;
 
 // One interface, interchangeable implementations chosen by GM_PROVIDER. A provider never writes the record.
+// Its reply is untrusted: playTurn checks its shape (parseReply) before anything uses it.
 export interface GmProvider {
-  reply(input: GmInput): Promise<GmReply>;
+  reply(input: GmInput): Promise<unknown>;
 }
