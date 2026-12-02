@@ -109,13 +109,14 @@ test("a move to an unknown game is 404 and an empty action is 400", async () => 
   expect((await post(app, `/api/games/${id}/moves`, { action: " " })).status).toBe(400);
 });
 
-test("when the game master fails, nothing is saved and the record is unchanged", async () => {
-  const failing: GmProvider = { reply: async () => { throw new Error("signed out"); } };
+test("when the game master fails, the player sees its message, nothing is saved and the record is unchanged", async () => {
+  const message = "The game master is signed out. Sign in and send your action again.";
+  const failing: GmProvider = { reply: async () => { throw new Error(message, { cause: "exit code 1" }); } };
   const app = createApp(db, failing);
   const before = await startGame(app);
   const res = await post(app, `/api/games/${before.id}/moves`, { action: "I drink the potion" });
   expect(res.status).toBe(502);
-  expect((await res.json()).error).toEqual(expect.any(String));
+  expect((await res.json()).error).toBe(message);
   expect(await (await app.request("/api/games/latest")).json()).toEqual(before);
 });
 
