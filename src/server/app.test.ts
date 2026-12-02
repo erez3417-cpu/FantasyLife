@@ -64,15 +64,15 @@ function play(id: number, n: number, apart = 3_600_000) {
   }
 }
 
-test("stats matches a hand count: game A 12 moves, New session, 30 moves with 1 flag; game B 5 moves", () => {
+test("stats matches a hand count: game A 12 moves, New session, 30 moves with 1 flag; game B 25 moves (so merging sessions across games would show 37)", () => {
   const a = createGame(db, "Ayla");
   play(a, 12);
   startSession(db, a);
   play(a, 30);
   expect(flagMove(db, a, 20, "the goblin was already dead")).toBe(true);
-  play(createGame(db, "Bran"), 5);
+  play(createGame(db, "Bran"), 25);
   db.close();
-  expect(stats(dir)).toBe("sessions: 3\nmoves: 47\nflagged: 1\nflagged_per_100_moves: 2.1\nlongest_session_moves: 30");
+  expect(stats(dir)).toBe("sessions: 3\nmoves: 67\nflagged: 1\nflagged_per_100_moves: 1.5\nlongest_session_moves: 30");
   db = openDb(join(dir, "app.db")); // afterEach closes this handle
 });
 
