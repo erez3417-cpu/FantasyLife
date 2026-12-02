@@ -68,6 +68,19 @@ function Prompt({ label, button, send }: { label: string; button: string; send: 
   );
 }
 
+// Asked in place of the move form once the character is dead. A native button, focused on arrival,
+// so Enter or Space answers it. Yes leads to the name form; the dead game stays saved.
+function StoryOver({ onNewGame }: { onNewGame: () => void }) {
+  return (
+    <div role="group" aria-labelledby="story-over">
+      <p id="story-over">Your story is over. Start a new game?</p>
+      <button type="button" autoFocus onClick={onNewGame}>Yes, start a new game</button>
+    </div>
+  );
+}
+
+const PAGE = { fontFamily: "system-ui, sans-serif", maxWidth: 1200, margin: "2rem auto", padding: "0 1rem" };
+
 export function App() {
   // undefined: still loading; null: no game yet.
   const [game, setGame] = useState<GameView | null | undefined>(undefined);
@@ -77,21 +90,31 @@ export function App() {
     call("/api/games/latest").then(setGame, (err) => setLoadError(String(err.message ?? err)));
   }, []);
 
-  const page = { fontFamily: "system-ui, sans-serif", maxWidth: 1200, margin: "2rem auto", padding: "0 1rem" };
-  if (loadError) return <main style={page}><p role="alert">Could not load the game: {loadError}</p></main>;
-  if (game === undefined) return <main style={page}><p>Loading…</p></main>;
+  if (loadError) return <main style={PAGE}><p role="alert">Could not load the game: {loadError}</p></main>;
+  if (game === undefined) return <main style={PAGE}><p>Loading…</p></main>;
   if (game === null)
     return (
-      <main style={page}>
+      <main style={PAGE}>
         <h1>FantasyLife</h1>
         <p>Name your character to start a game.</p>
         <Prompt label="Character name" button="Start" send={async (name) => setGame(await call("/api/games", { name }))} />
       </main>
     );
 
+  return (
+    <GameScreen
+      game={game}
+      move={async (action) => setGame(await call(`/api/games/${game.id}/moves`, { action }))}
+      onNewGame={() => setGame(null)}
+    />
+  );
+}
+
+// A loaded game: the story beside the record, with the move form, or the story-over question once the character is dead.
+export function GameScreen({ game, move, onNewGame }: { game: GameView; move: (action: string) => Promise<void>; onNewGame: () => void }) {
   const { character } = game.record;
   return (
-    <main style={{ ...page, display: "flex", gap: 32, alignItems: "flex-start" }}>
+    <main style={{ ...PAGE, display: "flex", gap: 32, alignItems: "flex-start" }}>
       <section style={{ flex: 2, minWidth: 0 }}>
         <h2>Story</h2>
         {game.moves.length === 0 && <p>Your story begins. What do you do?</p>}
@@ -99,6 +122,7 @@ export function App() {
           {game.moves.map((m) => (
             <li key={m.seq} style={{ marginBottom: 16 }}>
               <p style={{ fontWeight: 600, margin: "0 0 4px" }}>&gt; {m.action}</p>
+              {m.roll !== null && <p style={{ margin: "0 0 4px", fontStyle: "italic" }}>Luck roll (d20): {m.roll}</p>}
               <p style={{ margin: "0 0 4px" }}>{m.narration}</p>
               {m.applied.length > 0 && (
                 <p style={{ margin: "0 0 4px", color: "seagreen" }}>{m.applied.map(describe).join(", ")}</p>
@@ -111,16 +135,17 @@ export function App() {
             </li>
           ))}
         </ol>
-        <Prompt
-          label="What do you do?"
-          button="Send"
-          send={async (action) => setGame(await call(`/api/games/${game.id}/moves`, { action }))}
-        />
+        {character.dead ? (
+          <StoryOver onNewGame={onNewGame} />
+        ) : (
+          <Prompt label="What do you do?" button="Send" send={move} />
+        )}
       </section>
       <aside style={{ flex: 1, minWidth: 220, border: "1px solid #ccc", borderRadius: 8, padding: "0 16px 16px" }}>
         <h2>Record</h2>
         <p><strong>{character.name}</strong></p>
         <p>Hit points: {character.hp}</p>
+        {character.dead && <p role="status"><strong>Dead.</strong></p>}
         <p>Items:</p>
         <ul>
           {character.items.map((item, i) => <li key={i}>{item}</li>)}

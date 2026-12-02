@@ -1,8 +1,9 @@
 import { Hono } from "hono";
 import type { Database } from "bun:sqlite";
 import { countEvents, createGame, latestGameId, loadGame, saveMove } from "./db";
-import { applyChanges } from "./engine/record";
-import type { GmProvider } from "./gm";
+import type { Random } from "./engine/dice";
+import { applyChanges, moveRefusal } from "./engine/record";
+import { playTurn, type GmProvider } from "./gm";
 
 // How much recent story the game master is given each move.
 const STORY_MOVES = 10;
@@ -15,7 +16,8 @@ async function textField(req: Request, key: string): Promise<string> {
 }
 
 // The API. Every route the UI calls lives under /api. /health answers once the app can serve.
-export function createApp(db: Database, gm: GmProvider): Hono {
+// random is the dice's random source; tests pass a fixed one.
+export function createApp(db: Database, gm: GmProvider, random: Random = Math.random): Hono {
   const app = new Hono();
   app.get("/health", (c) => c.text("ok"));
   app.get("/api/events/count", (c) => c.json(countEvents(db)));
@@ -35,22 +37,31 @@ export function createApp(db: Database, gm: GmProvider): Hono {
     const id = Number(c.req.param("id"));
     const game = loadGame(db, id);
     if (!game) return c.json({ error: "No such game." }, 404);
+    // Checked before the AI is asked, so a dead character never costs a call.
+    const refusal = moveRefusal(game.record);
+    if (refusal) return c.json({ error: refusal }, 409);
     const action = await textField(c.req.raw, "action");
     if (!action) return c.json({ error: "Type an action first." }, 400);
 
-    let reply;
+    let turn;
     try {
       const story = game.moves.slice(-STORY_MOVES).map((m) => ({ action: m.action, narration: m.narration }));
-      reply = await gm.reply({ action, record: game.record, story });
+      turn = await playTurn(gm, { action, record: game.record, story }, random);
     } catch (e) {
       return c.json({ error: `The game master failed: ${e instanceof Error ? e.message : String(e)}` }, 502);
     }
 
     // Apply against the record as it is now, not as it was before the await, and save in the same transaction.
-    db.transaction(() => {
-      const { applied, refused } = applyChanges(loadGame(db, id)!.record, reply.changes);
-      saveMove(db, id, { action, narration: reply.narration, applied, refused });
+    // The character may have died while this move waited on the game master: then nothing is saved.
+    const late = db.transaction(() => {
+      const record = loadGame(db, id)!.record;
+      const refusal = moveRefusal(record);
+      if (refusal) return refusal;
+      const { applied, refused } = applyChanges(record, turn.changes);
+      saveMove(db, id, { action, roll: turn.roll, narration: turn.narration, applied, refused });
+      return null;
     })();
+    if (late) return c.json({ error: late }, 409);
     return c.json(loadGame(db, id));
   });
 

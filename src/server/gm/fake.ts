@@ -3,8 +3,16 @@ import type { GmProvider } from "./provider";
 // Predictable canned replies, picked by keywords in the action. Every test uses it.
 // It does not look at the record on purpose: its proposals are blind, so the engine can be seen refusing them.
 export const fakeProvider: GmProvider = {
-  async reply({ action }) {
+  async reply({ action, roll }) {
     const a = action.toLowerCase();
+    if (a.includes("climb")) {
+      if (!roll) return { roll: "climbing" };
+      if (roll.value >= 10)
+        return { narration: `With a ${roll.value} you find a handhold and haul yourself up.`, changes: [] };
+      return { narration: `With a ${roll.value} the stone crumbles and you fall.`, changes: [{ kind: "hp", delta: -2 }] };
+    }
+    if (a.includes("goblin"))
+      return { narration: "A goblin's club catches you.", changes: [{ kind: "hp", delta: -3 }] };
     if (a.includes("potion"))
       return {
         narration: "You uncork the healing potion and drink it down. Warmth spreads through you.",
