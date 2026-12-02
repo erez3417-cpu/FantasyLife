@@ -126,7 +126,7 @@ The factory files one phase at a time. Each phase leaves the game playable.
 
 ## Open questions
 
-- [ ] Confirm: a character starts with 10 hit points and three items, and a luck roll is one 20-sided die. Settle in Phase 1 by playing a few moves.
+- [ ] Confirm: a character starts with 10 hit points and three items, and a luck roll is one 20-sided die. Decided: 10 is also the maximum; healing never takes a character above it. Settle in Phase 1 by playing a few moves.
 - [ ] Confirm: the game master decides when a roll is needed, and code rolls it; the game master never invents a roll result.
 - [ ] Confirm: during the bet's window the owner runs the game on their own machine and friends reach it through a tunnel or the local network. Settle by picking how friends connect before Phase 4 merges.
 - [ ] After a character dies in a multiplayer game, what happens to that player (watch, start a new character in the same game, or leave)? In single-player play (Phases 1 to 3) the game asks the player whether to start a new game, as often as they like, and the dead game stays saved. Settle when Phase 4 is planned.
