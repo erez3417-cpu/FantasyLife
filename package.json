@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "bun scripts/dev.ts",
     "build": "vite build",
-    "start": "bun src/server/main.ts",
+    "start": "vite build && bun src/server/main.ts",
     "check": "tsc --noEmit && bun test",
     "stats": "bun scripts/stats.ts"
   },
