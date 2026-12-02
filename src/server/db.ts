@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { STARTING_HP, STARTING_ITEMS, recordFrom, type ProposedChange, type RefusedChange, type WorldRecord } from "./engine/record";
 
 // Every event the app records, named once. The server writes them and `bun run stats` reads them,
 // so both import this list instead of typing the strings. Add your product's events here.
@@ -18,6 +19,30 @@ export function openDb(path: string): Database {
     type TEXT NOT NULL,
     at TEXT NOT NULL
   );`);
+  // A game's record is never stored: it is its characters' starting state with the moves' applied changes
+  // folded in by the engine (see loadGame). The move log is its only owner.
+  db.exec(`CREATE TABLE IF NOT EXISTS games (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL
+  );`);
+  db.exec(`CREATE TABLE IF NOT EXISTS characters (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id INTEGER NOT NULL REFERENCES games(id),
+    name TEXT NOT NULL,
+    start_hp INTEGER NOT NULL,
+    start_items TEXT NOT NULL -- JSON string[]
+  );`);
+  db.exec(`CREATE TABLE IF NOT EXISTS moves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_id INTEGER NOT NULL REFERENCES games(id),
+    seq INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    narration TEXT NOT NULL,
+    applied TEXT NOT NULL, -- JSON ProposedChange[]
+    refused TEXT NOT NULL, -- JSON RefusedChange[]
+    at TEXT NOT NULL,
+    UNIQUE (game_id, seq)
+  );`);
   return db;
 }
 
@@ -33,4 +58,51 @@ export function countEvents(db: Database): Record<EventType, number> {
     if ((EVENT_TYPES as readonly string[]).includes(row.type)) counts[row.type as EventType] = row.n;
   }
   return counts;
+}
+
+export type Move = { seq: number; action: string; narration: string; applied: ProposedChange[]; refused: RefusedChange[] };
+export type GameView = { id: number; record: WorldRecord; moves: Move[] };
+
+/** Starts a game with one character holding the engine's starting hit points and items. */
+export function createGame(db: Database, name: string, at = new Date()): number {
+  return db.transaction(() => {
+    const { id } = db.query("INSERT INTO games (created_at) VALUES (?) RETURNING id").get(at.toISOString()) as { id: number };
+    db.query("INSERT INTO characters (game_id, name, start_hp, start_items) VALUES (?, ?, ?, ?)").run(
+      id,
+      name,
+      STARTING_HP,
+      JSON.stringify(STARTING_ITEMS),
+    );
+    return id;
+  })();
+}
+
+export function latestGameId(db: Database): number | null {
+  const row = db.query("SELECT MAX(id) AS id FROM games").get() as { id: number | null };
+  return row.id;
+}
+
+/** The game, its move log, and its record as the engine folds it from the moves. */
+export function loadGame(db: Database, id: number): GameView | null {
+  const c = db.query("SELECT name, start_hp, start_items FROM characters WHERE game_id = ?").get(id) as
+    | { name: string; start_hp: number; start_items: string }
+    | null;
+  if (!c) return null;
+  const rows = db.query("SELECT seq, action, narration, applied, refused FROM moves WHERE game_id = ? ORDER BY seq").all(id) as {
+    seq: number;
+    action: string;
+    narration: string;
+    applied: string;
+    refused: string;
+  }[];
+  const moves = rows.map((r) => ({ ...r, applied: JSON.parse(r.applied), refused: JSON.parse(r.refused) }));
+  const start: WorldRecord = { character: { name: c.name, hp: c.start_hp, items: JSON.parse(c.start_items) } };
+  return { id, record: recordFrom(start, moves.map((m) => m.applied)), moves };
+}
+
+export function saveMove(db: Database, gameId: number, move: Omit<Move, "seq">, at = new Date()): void {
+  db.query(
+    `INSERT INTO moves (game_id, seq, action, narration, applied, refused, at)
+     VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM moves WHERE game_id = ?1), ?2, ?3, ?4, ?5, ?6)`,
+  ).run(gameId, move.action, move.narration, JSON.stringify(move.applied), JSON.stringify(move.refused), at.toISOString());
 }
