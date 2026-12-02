@@ -14,16 +14,20 @@ async function call(path: string, body?: unknown): Promise<GameView | null> {
   return data;
 }
 
+const hitPoints = (delta: number) => `${delta > 0 ? "+" : ""}${delta} hit points`;
+
 function describe(change: ProposedChange): string {
   switch (change.kind) {
     case "hp":
-      return `${change.delta > 0 ? "+" : ""}${change.delta} hit points`;
+      return hitPoints(change.delta);
     case "gain_item":
       return `gained ${change.item}`;
     case "lose_item":
       return `lost ${change.item}`;
     case "use_item":
-      return `used ${change.item}`;
+      return [`used ${change.item}`, change.hp !== undefined && hitPoints(change.hp), change.consumed && "used up"]
+        .filter(Boolean)
+        .join(", ");
   }
 }
 

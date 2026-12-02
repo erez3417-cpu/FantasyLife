@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { STARTING_HP, STARTING_ITEMS, recordFrom, type ProposedChange, type RefusedChange, type WorldRecord } from "./engine/record";
+import { recordFrom, startingRecord, type ProposedChange, type RefusedChange, type WorldRecord } from "./engine/record";
 
 // Every event the app records, named once. The server writes them and `bun run stats` reads them,
 // so both import this list instead of typing the strings. Add your product's events here.
@@ -63,15 +63,16 @@ export function countEvents(db: Database): Record<EventType, number> {
 export type Move = { seq: number; action: string; narration: string; applied: ProposedChange[]; refused: RefusedChange[] };
 export type GameView = { id: number; record: WorldRecord; moves: Move[] };
 
-/** Starts a game with one character holding the engine's starting hit points and items. */
+/** Starts a game with one character, as the engine's startingRecord makes it. */
 export function createGame(db: Database, name: string, at = new Date()): number {
+  const { character } = startingRecord(name);
   return db.transaction(() => {
     const { id } = db.query("INSERT INTO games (created_at) VALUES (?) RETURNING id").get(at.toISOString()) as { id: number };
     db.query("INSERT INTO characters (game_id, name, start_hp, start_items) VALUES (?, ?, ?, ?)").run(
       id,
-      name,
-      STARTING_HP,
-      JSON.stringify(STARTING_ITEMS),
+      character.name,
+      character.hp,
+      JSON.stringify(character.items),
     );
     return id;
   })();

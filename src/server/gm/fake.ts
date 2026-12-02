@@ -8,10 +8,7 @@ export const fakeProvider: GmProvider = {
     if (a.includes("potion"))
       return {
         narration: "You uncork the healing potion and drink it down. Warmth spreads through you.",
-        changes: [
-          { kind: "hp", delta: 3 },
-          { kind: "lose_item", item: "healing potion" },
-        ],
+        changes: [{ kind: "use_item", item: "healing potion", hp: 3, consumed: true }],
       };
     if (a.includes("lantern"))
       return { narration: "You reach for your lantern to light the way.", changes: [{ kind: "use_item", item: "lantern" }] };
