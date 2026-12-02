@@ -28,7 +28,7 @@ settings:
   # answering `land` makes the factory merge.
   land_policy: .archon/factory/policy/land.md
   # `shadow`: the land gate always asks you. `policy`: it lands what land_policy allows.
-  land_gate: policy
+  land_gate: shadow
   # A label (it must already exist) put on an issue while it is in work. Empty adds none.
   in_work_label: ""
 
