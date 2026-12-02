@@ -45,7 +45,10 @@ export function claudeProvider(command: string[] = ["claude"], timeoutMs = 120_0
       // The envelope print mode writes: the model's text in result, is_error when claude itself failed.
       const envelope = readJson(stdout) as { is_error?: unknown; result?: unknown } | null | undefined;
       if (typeof envelope?.result !== "string")
-        throw new Error(`The claude command's output couldn't be read: ${firstLine(stderr) || firstLine(stdout)}`);
+        throw new Error(
+          `The claude command's output couldn't be read (${firstLine(stderr) || firstLine(stdout) || "it printed nothing"}). ` +
+            `Run claude in a terminal to check it works, and update Claude Code if it is old; ${OR_FAKE}`,
+        );
       if (envelope.is_error || code !== 0)
         throw new Error(`The claude command failed: ${envelope.result || firstLine(stderr)}. If it is signed out, run claude in a terminal and sign in; ${OR_FAKE}`);
 

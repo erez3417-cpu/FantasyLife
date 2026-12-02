@@ -13,4 +13,5 @@ else if (mode === "signed-out") {
   console.log(envelope("Not logged in · Please run /login", true));
   process.exit(1);
 } else if (mode === "garbage") console.log("this is not json");
+else if (mode === "silent") process.exit(1);
 else if (mode === "hang") await Bun.sleep(60_000);

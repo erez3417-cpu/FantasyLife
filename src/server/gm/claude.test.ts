@@ -37,8 +37,11 @@ test("signed out: the error says so and how to fix it", async () => {
   await expect(error).rejects.toThrow("GM_PROVIDER=fake");
 });
 
-test("output that isn't claude's JSON is an error", async () => {
-  await expect(standIn("garbage").reply(input)).rejects.toThrow("couldn't be read: this is not json");
+test("output that isn't claude's JSON is an error that says what to do", async () => {
+  const error = standIn("garbage").reply(input);
+  await expect(error).rejects.toThrow("couldn't be read (this is not json)");
+  await expect(error).rejects.toThrow("Run claude in a terminal to check it works, and update Claude Code if it is old; or set GM_PROVIDER=fake");
+  await expect(standIn("silent").reply(input)).rejects.toThrow("couldn't be read (it printed nothing). Run claude in a terminal");
 });
 
 test("a claude command that doesn't answer in time is stopped and is an error, even behind a wrapper script", async () => {
