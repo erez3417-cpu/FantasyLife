@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
 import { createApp } from "./app";
-import { countEvents, createGame, flagMove, loadGame, openDb, saveMove, startSession, type GameView } from "./db";
+import { betStats, countEvents, createGame, flagMove, loadGame, openDb, saveMove, startSession, type GameView } from "./db";
 import type { Random } from "./engine/dice";
 import type { Character, ProposedChange } from "./engine/record";
 import { providerFromEnv, type GmProvider } from "./gm";
@@ -64,16 +64,36 @@ function play(id: number, n: number, apart = 3_600_000) {
   }
 }
 
-test("stats matches a hand count: game A 12 moves, New session, 30 moves with 1 flag; game B 25 moves (so merging sessions across games would show 37)", () => {
+test("stats matches a hand count: game A 12 moves, New session twice, 30 moves with 1 flag; game B 25 moves; game C never played (counting session_started events would show 5 sessions, merging sessions across games 37 longest)", () => {
   const a = createGame(db, "Ayla");
   play(a, 12);
   startSession(db, a);
+  startSession(db, a); // the session before this press holds no move
   play(a, 30);
   expect(flagMove(db, a, 20, "the goblin was already dead")).toBe(true);
   play(createGame(db, "Bran"), 25);
+  createGame(db, "Cara"); // abandoned before its first move
   db.close();
   expect(stats(dir)).toBe("sessions: 3\nmoves: 67\nflagged: 1\nflagged_per_100_moves: 1.5\nlongest_session_moves: 30");
   db = openDb(join(dir, "app.db")); // afterEach closes this handle
+});
+
+test("stats on 3 moves, New session pressed twice in a row, then 1 move: 2 sessions", () => {
+  const id = createGame(db, "Ayla");
+  play(id, 3);
+  startSession(db, id);
+  startSession(db, id);
+  play(id, 1);
+  db.close();
+  expect(stats(dir)).toBe("sessions: 2\nmoves: 4\nflagged: 0\nflagged_per_100_moves: 0.0\nlongest_session_moves: 3");
+  db = openDb(join(dir, "app.db")); // afterEach closes this handle
+});
+
+test("a new game adds no session until its first move is saved", () => {
+  const id = createGame(db, "Ayla");
+  expect(betStats(db).sessions).toBe(0);
+  play(id, 1);
+  expect(betStats(db).sessions).toBe(1);
 });
 
 test("a long pause between moves without a press stays in the same session", () => {
@@ -445,7 +465,7 @@ test("a database from before stored records: each move gets its record once, and
   }
 });
 
-test("a database from before sessions: each game is one session holding its moves, and new moves join it", async () => {
+test("a database from before sessions: each game is one session holding its moves, new moves join it, and stats counts only games with moves", async () => {
   const path = join(dir, "old.db");
   const old = new SqliteFile(path, { create: true });
   old.exec(`CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL, at TEXT NOT NULL);
@@ -456,8 +476,9 @@ test("a database from before sessions: each game is one session holding its move
       action TEXT NOT NULL, narration TEXT NOT NULL, applied TEXT NOT NULL, refused TEXT NOT NULL, at TEXT NOT NULL,
       roll INTEGER, record TEXT, UNIQUE (game_id, seq));
     INSERT INTO events (type, at) VALUES ('opened', '2026-01-01T00:00:00Z');
-    INSERT INTO games (created_at) VALUES ('2026-01-01T00:00:00Z'), ('2026-01-02T00:00:00Z');
-    INSERT INTO characters (game_id, name, start_hp, start_items) VALUES (1, 'Ayla', 10, '["rope"]'), (2, 'Bran', 10, '["rope"]');
+    INSERT INTO games (created_at) VALUES ('2026-01-01T00:00:00Z'), ('2026-01-02T00:00:00Z'), ('2026-01-03T00:00:00Z');
+    INSERT INTO characters (game_id, name, start_hp, start_items) VALUES (1, 'Ayla', 10, '["rope"]'), (2, 'Bran', 10, '["rope"]'),
+      (3, 'Cara', 10, '["rope"]');
     INSERT INTO moves (game_id, seq, action, narration, applied, refused, at, record)
       VALUES (1, 1, 'I look', 'Nothing stirs.', '[]', '[]', '2026-01-01T00:00:00Z', '{"character":{"name":"Ayla","hp":10,"items":["rope"],"dead":false}}'),
              (2, 1, 'I look', 'Nothing stirs.', '[]', '[]', '2026-01-02T00:00:00Z', '{"character":{"name":"Bran","hp":10,"items":["rope"],"dead":false}}');`);
@@ -465,14 +486,16 @@ test("a database from before sessions: each game is one session holding its move
 
   let upgraded = openDb(path);
   try {
-    expect(countEvents(upgraded)).toEqual({ session_started: 2 });
+    expect(countEvents(upgraded)).toEqual({ session_started: 3 });
+    expect(betStats(upgraded).sessions).toBe(2); // game 3 has no moves
     expect(loadGame(upgraded, 1)!.moves.map((m) => m.session)).toEqual([1]);
     const game: GameView = await (await post(createApp(upgraded, fakeProvider), "/api/games/1/moves", { action: "I look" })).json();
     expect(game.session).toBe(1);
     expect(game.moves.map((m) => m.session)).toEqual([1, 1]);
+    expect(betStats(upgraded).sessions).toBe(2);
     upgraded.close();
     upgraded = openDb(path);
-    expect(countEvents(upgraded)).toEqual({ session_started: 2 }); // the upgrade runs once
+    expect(countEvents(upgraded)).toEqual({ session_started: 3 }); // the upgrade runs once
   } finally {
     upgraded.close();
   }

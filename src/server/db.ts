@@ -3,8 +3,8 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { applyChanges, startingRecord, type Outcome, type ProposedChange, type RefusedChange, type WorldRecord } from "./engine/record";
 
-// Every event the app records, named once. The server writes them and `bun run stats` reads them,
-// so both import this list instead of typing the strings. Each event belongs to a game.
+// Every event the app records, named once. Code that needs an event name imports this list instead of
+// typing the string. Each event belongs to a game.
 // session_started: a game was created, or its player pressed "New session". A game's current session number
 // is how many of these it has; each move stores the number current when it was saved.
 export const EVENT_TYPES = ["session_started"] as const;
@@ -211,15 +211,18 @@ export function flagMove(db: Database, gameId: number, seq: number, note: string
   return true;
 }
 
-/** The bet's numbers over all games, in the order `bun run stats` prints them. */
+/** The bet's numbers over all games, in the order `bun run stats` prints them. A session is counted once it
+ * holds a move: one per (game, session) pair among the saved moves, so an empty session or an unplayed game adds none. */
 export function betStats(db: Database) {
   const { moves } = db.query("SELECT COUNT(*) AS moves FROM moves").get() as { moves: number };
   const { flagged } = db.query("SELECT COUNT(*) AS flagged FROM flags").get() as { flagged: number };
-  const { longest } = db
-    .query("SELECT COALESCE(MAX(n), 0) AS longest FROM (SELECT COUNT(*) AS n FROM moves GROUP BY game_id, session)")
-    .get() as { longest: number };
+  const { sessions, longest } = db
+    .query(
+      "SELECT COUNT(*) AS sessions, COALESCE(MAX(n), 0) AS longest FROM (SELECT COUNT(*) AS n FROM moves GROUP BY game_id, session)",
+    )
+    .get() as { sessions: number; longest: number };
   return {
-    sessions: countEvents(db).session_started,
+    sessions,
     moves,
     flagged,
     flagged_per_100_moves: moves === 0 ? "0.0" : ((flagged * 100) / moves).toFixed(1),
