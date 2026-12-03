@@ -43,6 +43,13 @@ export function createApp(db: Database, gm: GmProvider, random: Random = Math.ra
     if (!landed) return c.json({ error: "The story moved on while the game master was answering. Send your action again." }, 409);
     return c.json(view(id));
   };
+  // A failed exchange with the game master: nothing is saved, and the player sees its message, which is written
+  // for them (what's wrong and what to do); a technical cause goes to the log.
+  const failed = (c: Context, id: number, e: unknown) => {
+    const error = e instanceof Error ? e : new Error(String(e));
+    console.error(`Move on game ${id} failed: ${error.message}${error.cause ? ` (${error.cause})` : ""}`);
+    return c.json({ error: error.message }, 502);
+  };
   app.get("/health", (c) => c.text("ok"));
   app.get("/api/events/count", (c) => c.json(countEvents(db)));
 
@@ -73,10 +80,7 @@ export function createApp(db: Database, gm: GmProvider, random: Random = Math.ra
       const story = game.moves.slice(-STORY_MOVES).map((m) => ({ action: m.action, narration: m.narration }));
       turn = await playTurn(gm, { action, record: game.record, story }, random);
     } catch (e) {
-      // The message is written for the player (what's wrong and what to do); a technical cause goes to the log.
-      const error = e instanceof Error ? e : new Error(String(e));
-      console.error(`Move on game ${id} failed: ${error.message}${error.cause ? ` (${error.cause})` : ""}`);
-      return c.json({ error: error.message }, 502);
+      return failed(c, id, e);
     }
 
     // A move that would waste an item is not saved yet: the player is asked first (see the answer route).
@@ -87,19 +91,26 @@ export function createApp(db: Database, gm: GmProvider, random: Random = Math.ra
     return save(c, id, game.moves.length, { action, ...turn });
   });
 
-  // The player's answer to the open question: "use" saves the move as proposed, "keep" saves it without the
-  // item uses that would be wasted. Either way the move is saved once.
+  // The player's answer to the open question: "use" saves the move as proposed; "keep" asks the game master once
+  // more to play it without the item uses that would be wasted, and saves that. Either way the move is saved once,
+  // and if the game master fails, nothing is saved and the question is closed: the player sends the action again.
   app.post("/api/games/:id/moves/answer", async (c) => {
     const id = Number(c.req.param("id"));
-    const game = loadGame(db, id);
-    if (!game) return c.json({ error: "No such game." }, 404);
+    if (!loadGame(db, id)) return c.json({ error: "No such game." }, 404);
     const answer = await textField(c.req.raw, "answer");
     if (answer !== "use" && answer !== "keep") return c.json({ error: 'Answer "use" or "keep".' }, 400);
     const waiting = pending.get(id);
     if (!waiting) return c.json({ error: "That question is no longer open. Send your action again." }, 409);
-    pending.delete(id); // taken before saving, so a second answer can't save the move twice
+    pending.delete(id); // taken before anything else, so a second answer can't save the move twice
     const { action, turn, basedOn } = waiting;
-    return save(c, id, basedOn, answer === "use" ? { action, ...turn } : { action, ...keepItems(game.record, turn) });
+    if (answer === "use") return save(c, id, basedOn, { action, ...turn });
+    let played;
+    try {
+      played = await keepItems(gm, turn);
+    } catch (e) {
+      return failed(c, id, e);
+    }
+    return save(c, id, basedOn, { action, ...played });
   });
 
   // "New session": the story and record carry on unchanged; moves from now on count toward the new session.

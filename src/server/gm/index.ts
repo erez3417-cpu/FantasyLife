@@ -1,8 +1,8 @@
 import { rollD20, type Random } from "../engine/dice";
-import { applyChanges, type ItemUse, type Outcome, type ProposedChange, type WorldRecord } from "../engine/record";
+import { applyChanges, type ItemUse, type Outcome, type RefusedChange } from "../engine/record";
 import { claudeSubscription } from "./claude";
 import { fakeProvider } from "./fake";
-import type { GmInput, GmNarration, GmProvider, GmReply } from "./provider";
+import type { GmInput, GmNarration, GmProvider } from "./provider";
 import { parseReply, unusable } from "./reply";
 
 export type { GmInput, GmNarration, GmProvider, GmReply, GmRollRequest } from "./provider";
@@ -23,53 +23,65 @@ export function providerFromEnv(env: Record<string, string | undefined> = proces
 
 // One move as the game master and the engine settled it, ready to save: the engine's outcome (the changes
 // applied and refused, and the record they leave) with the narration. roll is null when none was asked for.
-export type Turn = { narration: string; roll: number | null } & Outcome;
+// asked is what the game master was last given before any re-ask (the action, record, story and roll), so the
+// move can be asked about again exactly as it was played.
+export type Turn = { narration: string; roll: number | null; asked: GmInput } & Outcome;
+
+// One ask whose reply must be narration: a roll request here is a bad reply, said to be `when`.
+async function narrate(gm: GmProvider, asked: GmInput, when: string): Promise<GmNarration> {
+  const reply = parseReply(await gm.reply(asked));
+  if ("roll" in reply) unusable(`the game master asked for a roll ${when}`);
+  return reply;
+}
+
+/**
+ * Asks the game master once more about the move it was asked, told which changes were taken out of it and why,
+ * so its story never narrates them as done. Its new changes are judged against asked.record and must be accepted
+ * whole, or the move fails.
+ */
+async function reask(gm: GmProvider, asked: GmInput, without: RefusedChange[], when: string) {
+  const retry = await narrate(gm, { ...asked, refused: without }, when);
+  const outcome = applyChanges(asked.record, retry.changes);
+  if (outcome.refused.length > 0)
+    unusable(`the game master again proposed changes the record doesn't allow: ${outcome.refused.map((r) => r.reason).join("; ")}`);
+  return { narration: retry.narration, ...outcome };
+}
 
 /**
  * One move's exchange with the game master, with its proposals judged by the engine against input.record.
  * Every reply's shape is checked before it is used. If the game master asks for a luck roll, the engine rolls
  * one d20 and asks again with the result, so it decides luck matters before it knows the number.
- * If the engine refuses any proposed change, the game master is asked once more, told what was refused and why,
- * so the story never narrates a refused change as done. A reply is applied whole or not at all: that second
- * reply must be accepted entirely, or the move fails. Any bad reply fails the move.
+ * If the engine refuses any proposed change, the game master is asked once more (reask), told what was refused
+ * and why. Any bad reply fails the move.
  */
 export async function playTurn(gm: GmProvider, input: GmInput, random: Random): Promise<Turn> {
-  const ask = async (asked: GmInput): Promise<GmReply> => parseReply(await gm.reply(asked));
-  const narration = async (asked: GmInput, rollRequested: string): Promise<GmNarration> => {
-    const reply = await ask(asked);
-    if ("roll" in reply) unusable(`the game master asked for a roll ${rollRequested}`);
-    return reply;
-  };
-
   let asked = input;
   let roll: number | null = null;
-  const firstReply = await ask(asked);
+  const firstReply = parseReply(await gm.reply(asked));
   let reply: GmNarration;
   if ("roll" in firstReply) {
     roll = rollD20(random);
     asked = { ...input, roll: { value: roll, for: firstReply.roll } };
-    reply = await narration(asked, "a second time");
+    reply = await narrate(gm, asked, "a second time");
   } else reply = firstReply;
 
   const first = applyChanges(input.record, reply.changes);
-  if (first.refused.length === 0) return { narration: reply.narration, roll, ...first };
-
-  const retry = await narration({ ...asked, refused: first.refused }, "after its changes were refused");
-  const second = applyChanges(input.record, retry.changes);
-  if (second.refused.length > 0)
-    unusable(`the game master again proposed changes the record doesn't allow: ${second.refused.map((r) => r.reason).join("; ")}`);
-  return { narration: retry.narration, roll, ...second, refused: first.refused };
+  if (first.refused.length === 0) return { narration: reply.narration, roll, asked, ...first };
+  const second = await reask(gm, asked, first.refused, "after its changes were refused");
+  return { ...second, roll, asked, refused: first.refused };
 }
 
 /**
- * The turn as if its shortfalls had not been proposed: the engine applies its other applied changes again to
- * record (the one the turn was played against), so each item that would have been wasted is kept.
- * Taking away heals only lowers hit points later in the move, so this leaves no shortfall of its own; at worst
- * the character dies sooner, and the changes after that are refused and stored as refused.
+ * The move the player chose to play without wasting its items: the game master is asked once more (reask),
+ * told the player kept each item the turn would have wasted, and the engine applies its new reply. That reply
+ * may not use up a kept item for less than its effect again, or the move fails: the player has said no.
+ * kept is the item uses the player declined; the turn's earlier refusals stay its refusals.
  */
-export function keepItems(record: WorldRecord, turn: Turn): Turn & { kept: ItemUse[] } {
+export async function keepItems(gm: GmProvider, turn: Turn): Promise<Turn & { kept: ItemUse[] }> {
   const kept = turn.shortfalls.map((s) => s.change);
-  const wasted = new Set<ProposedChange>(kept); // the very objects in turn.applied
-  const outcome = applyChanges(record, turn.applied.filter((c) => !wasted.has(c)));
-  return { narration: turn.narration, roll: turn.roll, ...outcome, refused: [...turn.refused, ...outcome.refused], kept };
+  const { name } = turn.asked.record.character;
+  const declined = kept.map((change) => ({ change, reason: `${name} chose to keep the ${change.item} instead of using it` }));
+  const second = await reask(gm, turn.asked, [...turn.refused, ...declined], "after the player kept an item");
+  if (second.shortfalls.length > 0) unusable("the game master used up an item the player chose to keep");
+  return { ...second, roll: turn.roll, asked: turn.asked, refused: turn.refused, kept };
 }

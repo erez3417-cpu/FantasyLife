@@ -8,7 +8,7 @@ import { createApp, type GameState } from "./app";
 import { betStats, countEvents, createGame, flagMove, loadGame, openDb, saveMove, startSession, type GameView } from "./db";
 import type { Random } from "./engine/dice";
 import type { Character, ProposedChange } from "./engine/record";
-import { providerFromEnv, type GmProvider } from "./gm";
+import { providerFromEnv, type GmInput, type GmProvider } from "./gm";
 import { claudeSubscription } from "./gm/claude";
 import { fakeProvider } from "./gm/fake";
 
@@ -131,8 +131,10 @@ test("at 10 / 10, a move that would use up the potion for nothing asks first, an
   expect(await latest(app)).toEqual(asked); // a reload still shows the question
 });
 
-test('"Keep it" saves the move once without the potion change: the potion stays and the move says it was kept', async () => {
-  const app = createApp(db, fakeProvider);
+test('"Keep it" asks the game master once more and saves its new narration once: the potion stays and the move says it was kept', async () => {
+  const asked: GmInput[] = [];
+  const recording: GmProvider = { reply: (input) => (asked.push(input), fakeProvider.reply(input)) };
+  const app = createApp(db, recording);
   const { id } = await startGame(app);
   await post(app, `/api/games/${id}/moves`, { action: "I drink the potion" });
   const res = await answer(app, id, "keep");
@@ -140,10 +142,27 @@ test('"Keep it" saves the move once without the potion change: the potion stays 
   const game: GameState = await res.json();
   expect(game.question).toBeNull();
   expect(game.record.character).toEqual({ name: "Ayla", hp: 10, items: ["healing potion", "rope", "dagger"], dead: false });
+  // The fake narrates the re-ask with the reason it was given; the first narration ("drink it down") is not saved.
+  const narration = "You try, but it can't be done: Ayla chose to keep the healing potion instead of using it.";
   expect(game.moves).toEqual([
-    { seq: 1, action: "I drink the potion", roll: null, narration: expect.stringContaining("potion"), applied: [], refused: [], session: 1, flag: null, kept: [potion], hp: null },
+    { seq: 1, action: "I drink the potion", roll: null, narration, applied: [], refused: [], session: 1, flag: null, kept: [potion], hp: null },
   ]);
+  expect(asked.map((a) => a.refused)).toEqual([undefined, [{ change: potion, reason: "Ayla chose to keep the healing potion instead of using it" }]]);
   expect(await latest(app)).toEqual(game);
+});
+
+test('when the game master fails on "Keep it", the player sees its message, nothing is saved and the question is closed', async () => {
+  const message = "The game master is signed out. Sign in and send your action again.";
+  const failsOnReask: GmProvider = {
+    reply: (input) => (input.refused ? Promise.reject(new Error(message, { cause: "exit code 1" })) : fakeProvider.reply(input)),
+  };
+  const app = createApp(db, failsOnReask);
+  const before = await startGame(app);
+  await post(app, `/api/games/${before.id}/moves`, { action: "I drink the potion" });
+  const res = await answer(app, before.id, "keep");
+  expect(res.status).toBe(502);
+  expect((await res.json()).error).toBe(message);
+  expect(await latest(app)).toEqual(before);
 });
 
 test('"Drink it anyway" saves the move once as proposed: the potion is used up and hit points stay at 10', async () => {

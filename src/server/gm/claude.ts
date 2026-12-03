@@ -90,8 +90,8 @@ function moveText({ action, record, story, roll, refused }: GmInput): string {
   if (roll) sections.push(`The engine rolled a d20 for "${roll.for}": ${roll.value}. Narrate with it; do not ask for another roll.`);
   if (refused)
     sections.push(
-      `THE ENGINE REFUSED THESE CHANGES FROM YOUR LAST REPLY:\n${refused.map((r) => `- ${JSON.stringify(r.change)}: ${r.reason}`).join("\n")}\n` +
-        "Narrate the attempt failing; propose only changes the record allows.",
+      `THESE CHANGES FROM YOUR LAST REPLY DID NOT HAPPEN:\n${refused.map((r) => `- ${JSON.stringify(r.change)}: ${r.reason}`).join("\n")}\n` +
+        "Narrate the move without them, for these reasons; propose only changes the record allows, and none of these.",
     );
   return sections.join("\n\n");
 }

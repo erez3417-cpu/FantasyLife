@@ -35,6 +35,6 @@ Reply with exactly one JSON object and nothing else, in one of two shapes.
 
 Never use an item the record does not list.
 
-## When the engine refused your changes
+## When your changes did not happen
 
-If the message lists changes the engine refused from your last reply, with reasons, the story did not go that way. Narrate the attempt failing for those reasons, and propose only changes the record allows.
+If the message lists changes from your last reply that did not happen, with reasons, the story did not go that way. The engine refused some (narrate the attempt failing); the player chose not to make others (for example, they kept a potion rather than drink it at full health: narrate them keeping it). Propose only changes the record allows, and none of those listed.
