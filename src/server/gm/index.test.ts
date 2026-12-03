@@ -143,9 +143,29 @@ test("the re-ask after keeping repeats the move's roll and its earlier refusals"
   expect(gm.asked[3]).toEqual({ ...atFull, roll: { value: 14, for: "grabbing" }, refused: [...turn.refused, keptPotion] });
 });
 
-test("after keeping, a reply that wastes the kept item again, or a refused one, fails the move", async () => {
-  const again = scripted(wasteful, wasteful);
-  await expect(keepItems(again, await playTurn(again, atFull, noRandom))).rejects.toThrow(unusable("chose to keep"));
-  const missing = scripted(wasteful, { narration: "You light the lantern.", changes: [{ kind: "use_item", item: "lantern" }] });
-  await expect(keepItems(missing, await playTurn(missing, atFull, noRandom))).rejects.toThrow(unusable("doesn't allow"));
+// Keeps the potion with `second` as the game master's reply to the re-ask.
+const keepWith = async (second: unknown) => {
+  const gm = scripted(wasteful, second);
+  return keepItems(gm, await playTurn(gm, atFull, noRandom));
+};
+
+test("after keeping, a reply that uses or loses the kept item in any way fails the move", async () => {
+  const fails = unusable("used or lost an item the player chose to keep");
+  // Hurt first, so drinking the potion is no longer a waste: still the item the player kept.
+  await expect(keepWith({ narration: "A cut; you drink.", changes: [{ kind: "hp", delta: -3 }, potion] })).rejects.toThrow(fails);
+  await expect(keepWith({ narration: "You drop it.", changes: [{ kind: "lose_item", item: " Healing Potion" }] })).rejects.toThrow(fails);
+  await expect(keepWith({ narration: "You sip.", changes: [{ kind: "use_item", item: "healing potion" }] })).rejects.toThrow(fails);
+  await expect(keepWith(wasteful)).rejects.toThrow(fails);
+});
+
+test("after keeping, a reply that leaves the kept item alone is the move, other changes included", async () => {
+  const turn = await keepWith({ narration: "A cut; you keep the potion and grab the lantern.", changes: [{ kind: "hp", delta: -3 }, lantern] });
+  expect(turn.record.character).toEqual({ name: "Ayla", hp: 7, items: ["healing potion", "rope", "dagger", "lantern"], dead: false });
+  expect(turn.kept).toEqual([potion]);
+});
+
+test("after keeping, a reply with a change the record doesn't allow fails the move", async () => {
+  await expect(keepWith({ narration: "You light the lantern.", changes: [{ kind: "use_item", item: "lantern" }] })).rejects.toThrow(
+    unusable("doesn't allow"),
+  );
 });

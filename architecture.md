@@ -14,7 +14,7 @@
 
 ## Shape
 - Browser UI -> HTTP API -> game engine -> SQLite file. In Phase 4 the server also pushes each move to every browser in the game.
-- **Game engine** (server side, plain TypeScript, no AI): owns the world record and the rules. It rolls dice, applies or refuses proposed changes, keeps hit points between 0 and the starting 10 (healing never goes above it), and marks death at 0 hit points. It also reports each applied change that uses up an item for less than its full effect (a healing potion at or near full health); the server then saves nothing and asks the player whether to use the item anyway or keep it, and on "keep" the game master is asked once more, told the player kept the item, and its new reply is applied and saved (a reply that wastes the kept item again fails the move). The question waits in the server's memory, so a restart drops it and the player sends the action again. Dice take an injectable random source, so tests and replays are exact.
+- **Game engine** (server side, plain TypeScript, no AI): owns the world record and the rules. It rolls dice, applies or refuses proposed changes, keeps hit points between 0 and the starting 10 (healing never goes above it), and marks death at 0 hit points. It also reports each applied change that uses up an item for less than its full effect (a healing potion at or near full health); the server then saves nothing and asks the player whether to use the item anyway or keep it, and on "keep" the game master is asked once more, told the player kept the item, and its new reply is applied and saved (if that reply uses or loses the kept item in any way, the move fails and nothing is saved). The question waits in the server's memory, so a restart drops it and the player sends the action again. Dice take an injectable random source, so tests and replays are exact.
 - **Game master** (server side): builds what the AI is given each move from the record, the recent story and (from Phase 3) the story plan; asks the AI for narration plus proposed changes in a fixed structured format; checks every reply's shape before anything uses it (a malformed reply fails the move); when the AI's reply asks for a luck roll instead, has the engine roll and asks again with the result, so the AI never supplies a roll; hands the proposals to the engine. When the engine refuses a proposed change, or the player chooses to keep an item the move would have wasted, it asks the AI once more, telling it which changes did not happen and why, so the story never narrates them as done; that reply is applied whole or the move fails. It never writes to the record itself.
 - **Providers**: the game master talks to one small interface with interchangeable implementations, chosen by `GM_PROVIDER`:
   - `fake`: predictable canned replies; every test uses it.
@@ -30,7 +30,7 @@
 - `src/server/gm/`: the game master and its providers.
 - `src/web/`: the React UI (`App.tsx` is the first screen: story on one side, record on the other).
 - `scripts/stats.ts`: the bet's command, printing the five lines over all games; with no database file it reads an empty one, so it prints zeros. `scripts/dev.ts`: the dev servers.
-- Tests are `*.test.ts` beside the code.
+- Tests are `*.test.ts` beside the code. Screen tests that click run in happy-dom, a browser-like page in memory (`src/web/App.dom.test.tsx`).
 
 ## Data
 - A **game** has characters, a move log, and (from Phase 3) story plan versions.

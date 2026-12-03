@@ -1,5 +1,5 @@
 import { rollD20, type Random } from "../engine/dice";
-import { applyChanges, type ItemUse, type Outcome, type RefusedChange } from "../engine/record";
+import { applyChanges, touchesItem, type ItemUse, type Outcome, type RefusedChange } from "../engine/record";
 import { claudeSubscription } from "./claude";
 import { fakeProvider } from "./fake";
 import type { GmInput, GmNarration, GmProvider } from "./provider";
@@ -73,8 +73,8 @@ export async function playTurn(gm: GmProvider, input: GmInput, random: Random): 
 
 /**
  * The move the player chose to play without wasting its items: the game master is asked once more (reask),
- * told the player kept each item the turn would have wasted, and the engine applies its new reply. That reply
- * may not use up a kept item for less than its effect again, or the move fails: the player has said no.
+ * told the player kept each item the turn would have wasted, and the engine applies its new reply. If that reply
+ * uses or loses a kept item in any way, the move fails: the player has said no.
  * kept is the item uses the player declined; the turn's earlier refusals stay its refusals.
  */
 export async function keepItems(gm: GmProvider, turn: Turn): Promise<Turn & { kept: ItemUse[] }> {
@@ -82,6 +82,7 @@ export async function keepItems(gm: GmProvider, turn: Turn): Promise<Turn & { ke
   const { name } = turn.asked.record.character;
   const declined = kept.map((change) => ({ change, reason: `${name} chose to keep the ${change.item} instead of using it` }));
   const second = await reask(gm, turn.asked, [...turn.refused, ...declined], "after the player kept an item");
-  if (second.shortfalls.length > 0) unusable("the game master used up an item the player chose to keep");
+  const broken = second.applied.find((c) => kept.some((k) => touchesItem(c, k.item)));
+  if (broken) unusable(`the game master used or lost an item the player chose to keep: ${JSON.stringify(broken)}`);
   return { ...second, roll: turn.roll, asked: turn.asked, refused: turn.refused, kept };
 }

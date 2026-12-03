@@ -11,6 +11,7 @@ import type { Character, ProposedChange } from "./engine/record";
 import { providerFromEnv, type GmInput, type GmProvider } from "./gm";
 import { claudeSubscription } from "./gm/claude";
 import { fakeProvider } from "./gm/fake";
+import { UNUSABLE_REPLY } from "./gm/reply";
 
 let dir: string;
 let db: Database;
@@ -149,6 +150,22 @@ test('"Keep it" asks the game master once more and saves its new narration once:
   ]);
   expect(asked.map((a) => a.refused)).toEqual([undefined, [{ change: potion, reason: "Ayla chose to keep the healing potion instead of using it" }]]);
   expect(await latest(app)).toEqual(game);
+});
+
+test("'Keep it' fails when the game master's second reply still drinks the kept potion: the error is shown and nothing is saved", async () => {
+  const drinksAnyway: GmProvider = {
+    reply: (input) =>
+      input.refused
+        ? Promise.resolve({ narration: "A cut, then you drink.", changes: [{ kind: "hp", delta: -3 }, potion] })
+        : fakeProvider.reply(input),
+  };
+  const app = createApp(db, drinksAnyway);
+  const before = await startGame(app);
+  await post(app, `/api/games/${before.id}/moves`, { action: "I drink the potion" });
+  const res = await answer(app, before.id, "keep");
+  expect(res.status).toBe(502);
+  expect((await res.json()).error).toBe(UNUSABLE_REPLY);
+  expect(await latest(app)).toEqual(before);
 });
 
 test('when the game master fails on "Keep it", the player sees its message, nothing is saved and the question is closed', async () => {

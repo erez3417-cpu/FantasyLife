@@ -35,6 +35,10 @@ export function startingRecord(name: string): WorldRecord {
 
 const sameItem = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** Whether the change uses or loses `item`, in any way. Only such changes can take an item out of the items. */
+export const touchesItem = (change: ProposedChange, item: string) =>
+  (change.kind === "use_item" || change.kind === "lose_item") && sameItem(change.item, item);
+
 // One change against one character: the changed character, or the reason it is refused.
 // Every change to a dead character is refused, so death is final.
 function applyOne(c: Character, change: ProposedChange): Character | string {
