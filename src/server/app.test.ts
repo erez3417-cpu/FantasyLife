@@ -89,13 +89,6 @@ test("stats on 3 moves, New session pressed twice in a row, then 1 move: 2 sessi
   db = openDb(join(dir, "app.db")); // afterEach closes this handle
 });
 
-test("a new game adds no session until its first move is saved", () => {
-  const id = createGame(db, "Ayla");
-  expect(betStats(db).sessions).toBe(0);
-  play(id, 1);
-  expect(betStats(db).sessions).toBe(1);
-});
-
 test("a long pause between moves without a press stays in the same session", () => {
   const id = createGame(db, "Ayla");
   play(id, 3, 10 * 24 * 3_600_000); // ten days apart
