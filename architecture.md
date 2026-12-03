@@ -24,7 +24,7 @@
 
 ## Files
 - `src/server/app.ts`: the API; routes under `/api`, plus `/health`.
-- `src/server/db.ts`: the SQLite file and its tables (schema changes are additive), and `EVENT_TYPES`, the one list of event names the server writes and `bun run stats` reads.
+- `src/server/db.ts`: the SQLite file and its tables (schema changes are additive), and `EVENT_TYPES`, the one list of event names, which code imports rather than typing the strings.
 - `src/server/main.ts`: production entry.
 - `src/server/engine/`: the rules and the world record (no AI, no HTTP).
 - `src/server/gm/`: the game master and its providers.
