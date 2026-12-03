@@ -25,7 +25,7 @@ A general chat holds the whole game in its memory, and its memory runs out. Here
 ## The bet
 
 - **Hypothesis:** If we ship FantasyLife's first release, the owner's group will play long sessions without the world falling apart, because the game master works from a record kept by code instead of its own memory.
-- **Signal:** contradictions flagged by players with "That's wrong", per 100 moves, and the length of the longest session. A **move** is one player action plus the game master's reply. A **session** is the moves in one game from its start, or from a player pressing "New session", up to the next "New session"; it has no time limit, however long the pause between moves.
+- **Signal:** contradictions flagged by players with "That's wrong", per 100 moves, and the length of the longest session. A **move** is one player action plus the game master's reply. A **session** is the moves in one game from its start, or from a player pressing "New session", up to the next "New session"; it has no time limit, however long the pause between moves, and a session with no moves isn't counted.
 - **Command:** `bun run stats` prints exactly five lines:
   ```
   sessions: <n>
@@ -80,7 +80,7 @@ The factory files one phase at a time. Each phase leaves the game playable.
   - [ ] A character at 0 hit points is shown as dead and further moves are refused.
   - [ ] The story, the record and the flags survive a server restart.
   - [ ] `bun run stats` prints the five lines from "The bet", with zeros on an empty database.
-  - [ ] Pressing "New session" starts a new session in the same game without changing the story or record; `bun run stats` counts it as a new session, and a long pause between moves without a press does not.
+  - [ ] Pressing "New session" starts a new session in the same game without changing the story or record; `bun run stats` counts it as a new session once a move is played in it (pressing twice with no move between adds one session, not two), and a long pause between moves without a press does not.
   - [ ] One command runs every test, using a fake game master, and CI runs it on every pull request.
 - **Before Phase 2 is filed:** Phase 1 is merged, and the owner plays 10 moves, flags one reply, restarts the server, and sees the story, record and flag still there and counted by `bun run stats`.
 
