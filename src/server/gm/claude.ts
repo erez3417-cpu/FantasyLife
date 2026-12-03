@@ -1,5 +1,6 @@
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { MAX_HP } from "../engine/record";
 import type { GmInput, GmProvider } from "./provider";
 
 // The claude-subscription provider: the owner's signed-in `claude` command, run once per ask in print mode
@@ -80,10 +81,17 @@ function readJson(text: string): unknown {
 
 const firstLine = (text: string) => text.trim().split(/\r?\n/)[0] ?? "";
 
+// The engine's limits, stated from its own values so a rule change reaches the game master. A hint only:
+// the engine still enforces them, and a wasted item use it proposes anyway still asks the player first.
+const RULES =
+  "THE ENGINE'S RULES (the engine enforces these whatever you propose):\n" +
+  `- Hit points range from 0 to ${MAX_HP}. Healing never takes them above ${MAX_HP}; the rest is lost. At 0 the character dies.`;
+
 // What the game master is given for one ask, as labelled plain-text sections.
 function moveText({ action, record, story, roll, refused }: GmInput): string {
   const sections = [
     `THE RECORD (kept by code; never contradict it):\n${JSON.stringify(record, null, 2)}`,
+    RULES,
     `THE STORY SO FAR:\n${story.length ? story.map((m) => `> ${m.action}\n${m.narration}`).join("\n\n") : "(this is the first move)"}`,
     `THE PLAYER'S ACTION:\n${action}`,
   ];

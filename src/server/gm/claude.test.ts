@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { startingRecord } from "../engine/record";
+import { MAX_HP, startingRecord } from "../engine/record";
 import { claudeProvider } from "./claude";
 import type { GmInput } from "./provider";
 
@@ -19,12 +19,14 @@ const input: GmInput = {
   refused: [{ change: { kind: "lose_item", item: "lantern" }, reason: "Ayla doesn't have lantern" }],
 };
 
-test("the move goes in on stdin and the game master's JSON reply comes back from print mode's envelope", async () => {
+test("the move and the engine's rules go in on stdin, claude runs with no tools, and the game master's JSON reply comes back from print mode's envelope", async () => {
   const reply = (await standIn("ok").reply(input)) as { narration: string; changes: unknown[]; flags: string[] };
   expect(reply.changes).toEqual([]);
-  for (const part of ["I drink the potion", "healing potion", "A dusty hall.", `"a shaky hand": 14`, "Ayla doesn't have lantern"])
+  // The stated maximum is the engine's own MAX_HP, so a rule change reaches the game master.
+  for (const part of ["I drink the potion", "healing potion", "A dusty hall.", `"a shaky hand": 14`, "Ayla doesn't have lantern", "THE ENGINE'S RULES", `from 0 to ${MAX_HP}`])
     expect(reply.narration).toContain(part);
-  expect(reply.flags).toEqual(expect.arrayContaining(["-p", "--output-format", "json", "--safe-mode", "--system-prompt-file"]));
+  expect(reply.flags).toEqual(expect.arrayContaining(["-p", "--output-format", "json", "--safe-mode", "--system-prompt-file", "--tools"]));
+  expect(reply.flags[reply.flags.indexOf("--tools") + 1]).toBe("");
 });
 
 test("a reply wrapped in a ```json fence is still read", async () => {
