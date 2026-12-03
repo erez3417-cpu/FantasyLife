@@ -29,7 +29,7 @@
 - `src/server/engine/`: the rules and the world record (no AI, no HTTP).
 - `src/server/gm/`: the game master and its providers.
 - `src/web/`: the React UI (`App.tsx` is the first screen: story on one side, record on the other).
-- `scripts/stats.ts`: the bet's command, printing the same five lines with no data at all. `scripts/dev.ts`: the dev servers.
+- `scripts/stats.ts`: the bet's command, printing the five lines over all games; with no database file it reads an empty one, so it prints zeros. `scripts/dev.ts`: the dev servers.
 - Tests are `*.test.ts` beside the code.
 
 ## Data
@@ -37,6 +37,7 @@
 - A **character** has a name, hit points, items, and alive or dead.
 - A **move** is one player action, its dice rolls, the game master's narration, the changes applied and the changes refused, and the record after it (hit points, items, alive or dead). A game's record is its latest move's stored record; loading reads it and never re-runs rules, so a rule change affects only moves made after it.
 - A **flag** is a player's "That's wrong" on one move, with an optional note.
+- A **session** starts with a `session_started` event (the game was created, or "New session" was pressed); a game's current session number is how many it has, and each move stores the number it was played in. Pauses never start one.
 - From Phase 2: **places**, **people** (characters the game master controls) and **facts**, each tied to the move that set or changed it; and **summaries** of older story.
 - A **story plan version** holds the premise, goal, open threads, and the reason for the revision. It is never sent to a player.
 

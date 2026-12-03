@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Database } from "bun:sqlite";
-import { countEvents, createGame, latestGameId, loadGame, saveMove } from "./db";
+import { countEvents, createGame, flagMove, latestGameId, loadGame, saveMove, startSession } from "./db";
 import type { Random } from "./engine/dice";
 import { moveRefusal } from "./engine/record";
 import { playTurn, type GmProvider } from "./gm";
@@ -62,6 +62,22 @@ export function createApp(db: Database, gm: GmProvider, random: Random = Math.ra
       return true;
     })();
     if (!landed) return c.json({ error: "The story moved on while the game master was answering. Send your action again." }, 409);
+    return c.json(loadGame(db, id));
+  });
+
+  // "New session": the story and record carry on unchanged; moves from now on count toward the new session.
+  app.post("/api/games/:id/sessions", (c) => {
+    const id = Number(c.req.param("id"));
+    if (!loadGame(db, id)) return c.json({ error: "No such game." }, 404);
+    startSession(db, id);
+    return c.json(loadGame(db, id));
+  });
+
+  // "That's wrong" on one move, with an optional note. The record is not touched.
+  app.post("/api/games/:id/moves/:seq/flag", async (c) => {
+    const id = Number(c.req.param("id"));
+    const note = await textField(c.req.raw, "note");
+    if (!flagMove(db, id, Number(c.req.param("seq")), note)) return c.json({ error: "No such move." }, 404);
     return c.json(loadGame(db, id));
   });
 
