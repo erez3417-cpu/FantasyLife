@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
   applyChanges,
   hitPointChange,
@@ -26,7 +26,8 @@ const CURRENT_SESSION = "(SELECT COUNT(*) FROM events WHERE type = ?2 AND game_i
 // One SQLite file holds the app's data. Tables are created here, and schema changes
 // are additive: add a table or a column, never drop or rename one.
 export function openDb(path: string): Database {
-  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+  // Absolute, because Bun on Windows throws EEXIST for mkdir(".") even with recursive set, as for DATA_DIR=".".
+  if (path !== ":memory:") mkdirSync(resolve(dirname(path)), { recursive: true });
   const db = new Database(path, { create: true });
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec(`CREATE TABLE IF NOT EXISTS events (

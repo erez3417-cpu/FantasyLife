@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database as SqliteFile } from "bun:sqlite";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Database } from "bun:sqlite";
@@ -29,6 +29,55 @@ test("health answers ok", async () => {
   const res = await createApp(db, fakeProvider).request("/health");
   expect(res.status).toBe(200);
   expect(await res.text()).toBe("ok");
+});
+
+// Runs `block` from inside a new empty temporary folder, which it is given. Every database the block hands to
+// `opened` is closed before the folder is deleted, and the current folder is restored first: Windows refuses
+// to delete an open file or the current folder.
+function inTempFolder(block: (tmp: string, opened: (db: Database) => Database) => void) {
+  const tmp = mkdtempSync(join(tmpdir(), "opendb-test-"));
+  const before = process.cwd();
+  const handles: Database[] = [];
+  try {
+    process.chdir(tmp);
+    block(tmp, (handle) => (handles.push(handle), handle));
+  } finally {
+    for (const handle of handles) handle.close();
+    process.chdir(before);
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+test("openDb opens a database whose path has no folder part (DATA_DIR=.)", () => {
+  inTempFolder((tmp, opened) => {
+    const here = opened(openDb("app.db"));
+    expect(createGame(here, "Mira")).toBeGreaterThan(0);
+    expect(existsSync(join(tmp, "app.db"))).toBe(true);
+  });
+});
+
+test("openDb opens a database in a folder that already exists, by relative and by absolute path", () => {
+  inTempFolder((tmp, opened) => {
+    mkdirSync("sub");
+    const id = createGame(opened(openDb(join("sub", "app.db"))), "Mira");
+    expect(loadGame(opened(openDb(join(tmp, "sub", "app.db"))), id)).not.toBeNull();
+  });
+});
+
+test("openDb creates a folder that does not exist yet, by relative and by absolute path", () => {
+  inTempFolder((tmp, opened) => {
+    opened(openDb(join("fresh", "deeper", "app.db")));
+    expect(existsSync(join(tmp, "fresh", "deeper", "app.db"))).toBe(true);
+    opened(openDb(join(tmp, "other", "deeper", "app.db")));
+    expect(existsSync(join(tmp, "other", "deeper", "app.db"))).toBe(true);
+  });
+});
+
+test("openDb on :memory: creates no folder or file", () => {
+  inTempFolder((tmp, opened) => {
+    opened(openDb(":memory:"));
+    expect(readdirSync(tmp)).toEqual([]);
+  });
 });
 
 const ZERO_STATS = "sessions: 0\nmoves: 0\nflagged: 0\nflagged_per_100_moves: 0.0\nlongest_session_moves: 0";
