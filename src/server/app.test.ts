@@ -7,7 +7,7 @@ import type { Database } from "bun:sqlite";
 import { createApp, type GameState } from "./app";
 import { betStats, countEvents, createGame, flagMove, loadGame, openDb, saveMove, startSession, type GameView } from "./db";
 import type { Random } from "./engine/dice";
-import type { Character, ProposedChange } from "./engine/record";
+import { MAX_HP, type Character, type ProposedChange } from "./engine/record";
 import { providerFromEnv, type GmInput, type GmProvider } from "./gm";
 import { claudeSubscription } from "./gm/claude";
 import { fakeProvider } from "./gm/fake";
@@ -129,6 +129,25 @@ test("at 10 / 10, a move that would use up the potion for nothing asks first, an
   expect(asked.record).toEqual(before.record);
   expect(loadGame(db, before.id)!.moves).toEqual([]);
   expect(await latest(app)).toEqual(asked); // a reload still shows the question
+});
+
+test("at 10 / 10, a game master that notices the potion would be wasted and proposes nothing: the move is saved at once, with no question, and the potion kept", async () => {
+  // Its claude-prompt.md instructions ask this; the blind fake above still proposes the potion, so the question stays the guarantee.
+  const notices: GmProvider = {
+    reply: (input) =>
+      input.action.includes("potion") && input.record.character.hp === MAX_HP
+        ? Promise.resolve({ narration: "You reach for the potion, but you're unhurt. Save it for later?", changes: [] })
+        : fakeProvider.reply(input),
+  };
+  const app = createApp(db, notices);
+  const before = await startGame(app);
+  const res = await post(app, `/api/games/${before.id}/moves`, { action: "I drink the potion" });
+  expect(res.status).toBe(200);
+  const game: GameState = await res.json();
+  expect(game.question).toBeNull();
+  expect(game.moves).toMatchObject([{ seq: 1, action: "I drink the potion", applied: [], refused: [], kept: [], hp: null }]);
+  expect(game.record).toEqual(before.record);
+  expect(game.record.character.items).toContain("healing potion");
 });
 
 test('"Keep it" asks the game master once more and saves its new narration once: the potion stays and the move says it was kept', async () => {

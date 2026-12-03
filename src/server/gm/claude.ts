@@ -1,5 +1,6 @@
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { MAX_HP } from "../engine/record";
 import type { GmInput, GmProvider } from "./provider";
 
 // The claude-subscription provider: the owner's signed-in `claude` command, run once per ask in print mode
@@ -12,15 +13,19 @@ const PROMPT_PATH = fileURLToPath(new URL("./claude-prompt.md", import.meta.url)
 const FLAGS = ["-p", "--output-format", "json", "--tools", "", "--no-session-persistence", "--safe-mode", "--system-prompt-file", PROMPT_PATH];
 const OR_FAKE = "or set GM_PROVIDER=fake to play with canned replies.";
 
-/** A provider running `command` (plus the flags above). Tests pass a stand-in command and a short timeout. */
-export function claudeProvider(command: string[] = ["claude"], timeoutMs = 120_000): GmProvider {
+/**
+ * A provider running `command` (plus the flags above) that tells the game master the engine's maximum hit points.
+ * Tests pass a stand-in command, a short timeout, and a maximum other than the engine's to show none is typed in.
+ */
+export function claudeProvider(command: string[] = ["claude"], timeoutMs = 120_000, maxHp = MAX_HP): GmProvider {
+  const rules = rulesText(maxHp);
   return {
     async reply(input) {
       let proc;
       try {
         proc = Bun.spawn([...command, ...FLAGS], {
           cwd: tmpdir(),
-          stdin: new Blob([moveText(input)]),
+          stdin: new Blob([moveText(input, rules)]),
           stdout: "pipe",
           stderr: "pipe",
           timeout: timeoutMs,
@@ -80,10 +85,20 @@ function readJson(text: string): unknown {
 
 const firstLine = (text: string) => text.trim().split(/\r?\n/)[0] ?? "";
 
+// The engine's limits, stated from its own values so a rule change reaches the game master. A hint only:
+// the engine still enforces them, and a wasted item use it proposes anyway still asks the player first.
+function rulesText(maxHp: number): string {
+  return (
+    "THE ENGINE'S RULES (the engine enforces these whatever you propose):\n" +
+    `- Hit points range from 0 to ${maxHp}. Healing never takes them above ${maxHp}; the rest is lost. At 0 the character dies.`
+  );
+}
+
 // What the game master is given for one ask, as labelled plain-text sections.
-function moveText({ action, record, story, roll, refused }: GmInput): string {
+function moveText({ action, record, story, roll, refused }: GmInput, rules: string): string {
   const sections = [
     `THE RECORD (kept by code; never contradict it):\n${JSON.stringify(record, null, 2)}`,
+    rules,
     `THE STORY SO FAR:\n${story.length ? story.map((m) => `> ${m.action}\n${m.narration}`).join("\n\n") : "(this is the first move)"}`,
     `THE PLAYER'S ACTION:\n${action}`,
   ];
