@@ -2,8 +2,9 @@ import type { ProposedChange, RefusedChange, WorldRecord } from "../engine/recor
 
 // What the game master is given each move: the player's action, the record and the recent story.
 // roll is present only on an ask after a roll request: the engine's roll, and what the game master asked it for.
-// refused is present only on a re-ask: the engine refused these changes from the last reply, with reasons.
-// The game master narrates the attempt failing and proposes only changes the record allows.
+// refused is present only on a re-ask: these changes from the last reply did not happen, with reasons (the engine
+// refused them, or the player chose to keep the item they would have wasted). The game master narrates the move
+// without them and proposes only changes the record allows.
 export type GmInput = {
   action: string;
   record: WorldRecord;

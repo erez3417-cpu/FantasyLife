@@ -21,13 +21,23 @@ export type ProposedChange =
   | { kind: "use_item"; item: string; hp?: number; consumed?: boolean };
 
 export type RefusedChange = { change: ProposedChange; reason: string };
-export type Outcome = { record: WorldRecord; applied: ProposedChange[]; refused: RefusedChange[] };
+export type ItemUse = Extract<ProposedChange, { kind: "use_item" }>;
+// An applied change that used up an item for less than its full effect on hit points, e.g. a healing potion
+// drunk at 10 / 10. change is the very object in Outcome.applied; effect is the hit points it actually added.
+export type Shortfall = { change: ItemUse; effect: number };
+export type Outcome = { record: WorldRecord; applied: ProposedChange[]; refused: RefusedChange[]; shortfalls: Shortfall[] };
+// What a move did to hit points, read from the records before and after it: the change and the new total.
+export type HitPointChange = { change: number; now: number };
 
 export function startingRecord(name: string): WorldRecord {
   return { character: { name, hp: STARTING_HP, items: [...STARTING_ITEMS], dead: false } };
 }
 
 const sameItem = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Whether the change uses or loses `item`, in any way. Only such changes can take an item out of the items. */
+export const touchesItem = (change: ProposedChange, item: string) =>
+  (change.kind === "use_item" || change.kind === "lose_item") && sameItem(change.item, item);
 
 // One change against one character: the changed character, or the reason it is refused.
 // Every change to a dead character is refused, so death is final.
@@ -77,15 +87,30 @@ export function applyChanges(record: WorldRecord, proposed: ProposedChange[]): O
   let character = record.character;
   const applied: ProposedChange[] = [];
   const refused: RefusedChange[] = [];
+  const shortfalls: Shortfall[] = [];
   for (const change of proposed) {
     const result = applyOne(character, change);
     if (typeof result === "string") refused.push({ change, reason: result });
     else {
+      const effect = result.hp - character.hp;
+      if (change.kind === "use_item" && change.consumed && change.hp !== undefined && change.hp > 0 && effect < change.hp)
+        shortfalls.push({ change, effect });
       character = result;
       applied.push(change);
     }
   }
-  return { record: { character }, applied, refused };
+  return { record: { character }, applied, refused, shortfalls };
+}
+
+const touchesHp = (change: ProposedChange) => change.kind === "hp" || (change.kind === "use_item" && change.hp !== undefined);
+
+/**
+ * What a move did to hit points: the difference between the record before it and the record it left,
+ * or null when none of its applied changes touches hit points. A difference of stored records, not a rule.
+ */
+export function hitPointChange(before: WorldRecord, after: WorldRecord, applied: ProposedChange[]): HitPointChange | null {
+  if (!applied.some(touchesHp)) return null;
+  return { change: after.character.hp - before.character.hp, now: after.character.hp };
 }
 
 /**

@@ -2,7 +2,8 @@ import type { GmInput, GmProvider, GmReply } from "./provider";
 
 // Predictable canned replies, picked by keywords in the action. Every test uses it.
 // It does not look at the record on purpose: its proposals are blind, so the engine can be seen refusing them.
-// Asked again after a refusal, it narrates the attempt failing and proposes nothing.
+// Asked again after a refusal (or an item the player kept), it narrates the attempt failing with the reasons
+// it was given and proposes nothing.
 export const fakeProvider: GmProvider = {
   async reply({ action, roll, refused }: GmInput): Promise<GmReply> {
     if (refused)

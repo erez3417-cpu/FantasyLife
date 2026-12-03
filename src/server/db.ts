@@ -1,7 +1,17 @@
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import { applyChanges, startingRecord, type Outcome, type ProposedChange, type RefusedChange, type WorldRecord } from "./engine/record";
+import {
+  applyChanges,
+  hitPointChange,
+  startingRecord,
+  type HitPointChange,
+  type ItemUse,
+  type Outcome,
+  type ProposedChange,
+  type RefusedChange,
+  type WorldRecord,
+} from "./engine/record";
 
 // Every event the app records, named once. Code that needs an event name imports this list instead of
 // typing the string. Each event belongs to a game.
@@ -73,6 +83,9 @@ export function openDb(path: string): Database {
     at TEXT NOT NULL,
     UNIQUE (game_id, seq)
   );`);
+  // Added with the wasted-item question: JSON ItemUse[], the item uses the player chose to keep
+  // instead of wasting. NULL (moves saved before it) means none.
+  if (!moveColumns.some((col) => col.name === "kept")) db.exec("ALTER TABLE moves ADD COLUMN kept TEXT;");
   // Added with stored records: the JSON WorldRecord the move left. Moves saved before it get theirs here, once,
   // from their applied changes under the current rules; every move saved from then on writes its own.
   // One transaction, so the column never exists with records missing.
@@ -121,6 +134,8 @@ export type Move = {
   refused: RefusedChange[];
   session: number; // the session the move was played in
   flag: { note: string } | null; // the player's "That's wrong" on it, if any
+  kept: ItemUse[]; // item uses the player kept when asked, so they were not applied
+  hp: HitPointChange | null; // what the move did to hit points, from the records before and after it
 };
 // session: the game's current session number.
 export type GameView = { id: number; session: number; record: WorldRecord; moves: Move[] };
@@ -159,7 +174,7 @@ export function loadGame(db: Database, id: number): GameView | null {
   const start = startOf(db, id);
   if (!start) return null;
   const rows = db.query(
-    `SELECT m.seq, m.action, m.roll, m.narration, m.applied, m.refused, m.session, m.record, f.note
+    `SELECT m.seq, m.action, m.roll, m.narration, m.applied, m.refused, m.session, m.kept, m.record, f.note
      FROM moves m LEFT JOIN flags f ON f.game_id = m.game_id AND f.seq = m.seq
      WHERE m.game_id = ? ORDER BY m.seq`,
   ).all(id) as {
@@ -170,26 +185,39 @@ export function loadGame(db: Database, id: number): GameView | null {
     applied: string;
     refused: string;
     session: number;
+    kept: string | null;
     record: string;
     note: string | null;
   }[];
-  const moves = rows.map(({ record: _, note, ...r }) => ({
-    ...r,
-    applied: JSON.parse(r.applied),
-    refused: JSON.parse(r.refused),
-    flag: note === null ? null : { note },
-  }));
-  const last = rows.at(-1);
+  let record = start;
+  const moves = rows.map(({ record: after, note, ...r }): Move => {
+    const before = record;
+    record = JSON.parse(after);
+    const applied: ProposedChange[] = JSON.parse(r.applied);
+    return {
+      ...r,
+      applied,
+      refused: JSON.parse(r.refused),
+      kept: JSON.parse(r.kept ?? "[]"),
+      hp: hitPointChange(before, record, applied),
+      flag: note === null ? null : { note },
+    };
+  });
   const { session } = db.query(`SELECT ${CURRENT_SESSION} AS session`).get(id, SESSION_STARTED) as { session: number };
-  return { id, session, record: last ? JSON.parse(last.record) : start, moves };
+  return { id, session, record, moves };
 }
 
 /** Saves a move with the engine's outcome for it (what was applied, what was refused, and the record it left),
- * in the game's current session. */
-export function saveMove(db: Database, gameId: number, move: Pick<Move, "action" | "roll" | "narration"> & Outcome, at = new Date()): void {
+ * and the item uses the player kept (none when not given), in the game's current session. */
+export function saveMove(
+  db: Database,
+  gameId: number,
+  move: Pick<Move, "action" | "roll" | "narration"> & Pick<Outcome, "record" | "applied" | "refused"> & { kept?: ItemUse[] },
+  at = new Date(),
+): void {
   db.query(
-    `INSERT INTO moves (game_id, seq, session, action, roll, narration, applied, refused, record, at)
-     VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM moves WHERE game_id = ?1), ${CURRENT_SESSION}, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
+    `INSERT INTO moves (game_id, seq, session, action, roll, narration, applied, refused, kept, record, at)
+     VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM moves WHERE game_id = ?1), ${CURRENT_SESSION}, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
   ).run(
     gameId,
     SESSION_STARTED,
@@ -198,6 +226,7 @@ export function saveMove(db: Database, gameId: number, move: Pick<Move, "action"
     move.narration,
     JSON.stringify(move.applied),
     JSON.stringify(move.refused),
+    JSON.stringify(move.kept ?? []),
     JSON.stringify(move.record),
     at.toISOString(),
   );
